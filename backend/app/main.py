@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 from .agent import Worker
 from .config import ROOT, Settings
-from .db import Store, TERMINAL
+from .db import Store, TERMINAL, QueueFull
 from .sandbox import docker_available
 from .scenarios import SCENARIOS
 
@@ -68,6 +68,10 @@ def create_app(settings: Settings | None = None):
         response.headers['X-Content-Type-Options']='nosniff'
         return response
 
+    @app.exception_handler(QueueFull)
+    async def queue_full(request, exc):
+        return JSONResponse({'detail':'Queue is full. Wait for existing investigations to finish.'}, status_code=429)
+
     def get_item(identifier):
         item=store.get(identifier)
         if not item:
@@ -77,8 +81,6 @@ def create_app(settings: Settings | None = None):
     def enqueue(scenario_id,mode):
         if mode=='model' and not model_health():
             raise HTTPException(409,'Model mode requires ANTHROPIC_API_KEY, ANTHROPIC_MODEL, and a running Docker daemon with the configured image already pulled.')
-        if sum(item['status'] in {'queued','running'} for item in store.list())>=30:
-            raise HTTPException(429,'Queue is full. Wait for existing investigations to finish.')
         scenario=SCENARIOS[scenario_id]
         item=store.create(scenario_id,mode,'traceci-demo/commerce-api',scenario.commit_sha,scenario.branch,scenario.name)
         store.event(item['id'],'info','Investigation queued',
@@ -89,7 +91,7 @@ def create_app(settings: Settings | None = None):
     @app.get('/api/health')
     def health():
         configured=model_health()
-        return {'status':'ok','execution_mode':'trusted-fixtures','model_configured':configured,
+        return {'status':'ok','worker_alive':bool(worker.thread and worker.thread.is_alive()),'execution_mode':'trusted-fixtures','model_configured':configured,
                 'model_name':settings.model or None,'docker_available':cached_docker['available'],
                 'docker_reason':cached_docker['reason'],'webhook_configured':bool(settings.webhook_secret),
                 'external_execution_enabled':False}

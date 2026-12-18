@@ -109,7 +109,7 @@ export default function App() {
         <Nav active={page === 'settings'} icon={<Settings2 size={18} />} onClick={() => setPage('settings')}>Configuration</Nav>
       </nav>
       <div className="sidebar-note"><div className="sidebar-note-icon"><Terminal size={18} /></div><strong>Your next green build.</strong><p>Trace the failure. Inspect the evidence. Review the fix.</p><button onClick={() => setPage('guide')}>Explore the workflow <ArrowUpRight size={14} /></button></div>
-      <div className="sidebar-footer"><span className={`connection-dot ${health ? 'connected' : ''}`} /><div><strong>{health ? 'Worker connected' : loading ? 'Connecting…' : 'API disconnected'}</strong><span>TraceCI / local instance</span></div><span className="version">v0.1</span></div>
+      <div className="sidebar-footer"><span className={`connection-dot ${health?.worker_alive ? 'connected' : ''}`} /><div><strong>{health ? health.worker_alive ? 'Worker connected' : 'Worker stopped' : loading ? 'Connecting…' : 'API disconnected'}</strong><span>TraceCI / local instance</span></div><span className="version">v0.1</span></div>
     </aside>
 
     <div className="main-shell">

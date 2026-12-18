@@ -151,3 +151,28 @@ def test_nonascii_signature_rejected_cleanly(client):
     response=client.post('/api/webhooks/github',content=b'{}',headers=[
         (b'x-hub-signature-256',b'sha256=\xff'),(b'x-github-delivery',b'delivery-invalid')])
     assert response.status_code==401
+
+
+def test_capacity_counts_older_active_jobs_and_serializes_admission(settings):
+    from concurrent.futures import ThreadPoolExecutor
+    from backend.app.db import QueueFull
+    store = Store(settings.data_dir / "queue.db")
+
+    def enqueue(_):
+        try:
+            store.create('discount', 'demo', 'demo/repo', 'sha', 'main', 'Demo')
+            return True
+        except QueueFull:
+            return False
+
+    for i in range(29):
+        assert enqueue(i)
+    running = store.claim()
+    for i in range(100):
+        store.record_webhook(str(i), dict(repository='example/test', commit_sha='abc',
+                                           branch='main', title='Failed build'))
+    assert all(item['status'] == 'failed' for item in store.list())
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        assert sum(pool.map(enqueue, range(5))) == 1
+    assert store.cancel(running['id'])
+    assert enqueue(0)

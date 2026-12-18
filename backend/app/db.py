@@ -8,6 +8,10 @@ from pathlib import Path
 
 TERMINAL = {'succeeded', 'failed', 'cancelled'}
 
+class QueueFull(Exception):
+    pass
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -62,6 +66,13 @@ class Store:
     def create(self, scenario, mode, repository, commit_sha, branch, title, source='manual', status='queued', diagnosis=''):
         identifier, timestamp = uuid.uuid4().hex[:12], now()
         with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if status == 'queued':
+                count = db.execute(
+                    "SELECT COUNT(*) FROM investigations WHERE status IN ('queued','running')"
+                ).fetchone()[0]
+                if count >= 30:
+                    raise QueueFull
             db.execute('''INSERT INTO investigations
                 (id,scenario,mode,status,phase,repository,commit_sha,branch,title,created_at,updated_at,source,diagnosis)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
