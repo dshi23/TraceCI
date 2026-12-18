@@ -130,9 +130,19 @@ class Repository:
         if failures:
             try:
                 log = self.log(failures[0]['id'])
-            except (HTTPException, httpx.HTTPError):
-                warning = 'First failed job log unavailable, expired or over 1 MB. See GitHub for full logs.'
-        return dict(run=run, jobs=failures, log=log, warning=warning, files=sorted(self.files(run['sha'])))
+            except (HTTPException, httpx.HTTPError) as error:
+                if getattr(error, 'status_code', None) == 403:
+                    warning = ('GitHub denied access to the job log. Check permissions and API limits.'
+                               if 'Authorization' in self.headers else
+                               'GitHub denied anonymous log access. Configure GitHub OAuth or view the log on GitHub.')
+                else:
+                    warning = 'First failed job log unavailable, expired or over 1 MB. See GitHub for full logs.'
+        try:
+            files = sorted(self.files(run['sha']))
+        except (HTTPException, httpx.HTTPError):
+            files = []
+            warning = (warning + ' Commit tree unavailable or too large. Source selection disabled.').strip()
+        return dict(run=run, jobs=failures, log=log, warning=warning, files=files)
 
 
 @contextmanager

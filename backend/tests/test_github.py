@@ -112,3 +112,21 @@ def test_approved_repair_roundtrip(tmp_path, monkeypatch):
         assert '--- a/lib/calc.py' in item['patch']
         assert 'FAILED' in item['tests_before'] and 'OK' in item['tests_after']
         assert client.post('/api/investigations/'+item['id']+'/retry').status_code == 409
+
+
+def test_inspection_preserves_failed_steps_if_logs_or_tree_are_unavailable():
+    from backend.app.github import Repository
+
+    def unavailable(request):
+        if request.url.path.endswith('/logs'):
+            return httpx.Response(403)
+        if '/git/trees/' in request.url.path:
+            return httpx.Response(404)
+        return fake_github(request)
+
+    github = Repository(REPO, transport=httpx.MockTransport(unavailable))
+    result = github.inspect(73)
+    github.client.close()
+    assert result['jobs'][0]['steps'] == ['Unit tests']
+    assert result['files'] == [] and not result['log']
+    assert 'anonymous' in result['warning'] and 'Commit tree unavailable' in result['warning']
