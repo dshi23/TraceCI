@@ -46,7 +46,15 @@ def install_auth(app, settings):
         with lock:
             prune()
             user = sessions.get(request.cookies.get(SESSION))
+        def session_active():
+            if not enabled:
+                return True
+            with lock:
+                return (user is not None and user['expires'] > time.monotonic()
+                        and sessions.get(request.cookies.get(SESSION)) is user)
+
         request.state.user = user
+        request.state.session_active = session_active
         if enabled and path.startswith('/api/') and path not in {
             '/api/auth/session', '/api/auth/login', CALLBACK, '/api/webhooks/github'
         } and not user:

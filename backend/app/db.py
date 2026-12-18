@@ -207,14 +207,18 @@ class Store:
         with self.connect() as db:
             return [self._serialize(row) for row in db.execute('SELECT * FROM investigations ORDER BY created_at DESC LIMIT 100')]
 
-    def get(self, identifier):
+    def get(self, identifier, after=0, since=None):
         with self.connect() as db:
+            if since is not None:
+                stamp = db.execute('SELECT updated_at FROM investigations WHERE id=?', (identifier,)).fetchone()
+                if stamp and stamp['updated_at'] == since:
+                    return None
             row = db.execute('SELECT * FROM investigations WHERE id=?', (identifier,)).fetchone()
             if not row:
                 return None
             result = self._serialize(row)
             result['events'] = [dict(event) for event in db.execute(
-                'SELECT id,created_at,kind,title,detail FROM events WHERE investigation_id=? ORDER BY id', (identifier,))]
+                'SELECT id,created_at,kind,title,detail FROM events WHERE investigation_id=? AND id>? ORDER BY id', (identifier, after))]
             return result
 
     def update(self, identifier, **values):
@@ -226,11 +230,15 @@ class Store:
             db.execute('UPDATE investigations SET ' + ','.join(f'{name}=?' for name in names) + ' WHERE id=?',
                        [*values.values(), now(), identifier])
 
+    @staticmethod
+    def append_event(db, identifier, kind, title, detail=''):
+        db.execute('INSERT INTO events(investigation_id,created_at,kind,title,detail) VALUES(?,?,?,?,?)',
+                   (identifier, now(), kind, title, str(detail)[:24000]))
+        db.execute('UPDATE investigations SET updated_at=? WHERE id=?', (now(), identifier))
+
     def event(self, identifier, kind, title, detail=''):
         with self.connect() as db:
-            db.execute('INSERT INTO events(investigation_id,created_at,kind,title,detail) VALUES(?,?,?,?,?)',
-                       (identifier, now(), kind, title, str(detail)[:24000]))
-            db.execute('UPDATE investigations SET updated_at=? WHERE id=?', (now(), identifier))
+            self.append_event(db, identifier, kind, title, detail)
 
     def pending(self):
         with self.connect() as db:
@@ -257,7 +265,7 @@ class Store:
             if not row or row['status'] in TERMINAL:
                 return False
             db.execute("UPDATE investigations SET cancel_requested=1, status='cancelled', phase='cancelled',updated_at=? WHERE id=?", (now(), identifier))
-        self.event(identifier, 'warning', 'Investigation cancelled', 'Cancellation requested; any active test process will be stopped.')
+            self.append_event(db, identifier, 'warning', 'Investigation cancelled', 'Cancellation requested; any active test process will be stopped.')
         return True
 
     def cancelled(self, identifier):
@@ -312,9 +320,11 @@ class Store:
             db.execute('INSERT INTO deliveries VALUES(?,?,?,?)', (delivery_id,now(),identifier,outcome))
             return {'delivery_id':delivery_id,'investigation_id':identifier,'outcome':outcome}, False
 
-    def finish(self, identifier, status, phase, diagnosis, duration_seconds):
+    def finish(self, identifier, status, phase, diagnosis, duration_seconds, final_event):
         with self.connect() as db:
             result = db.execute('''UPDATE investigations SET status=?,phase=?,diagnosis=?,duration_seconds=?,updated_at=?
                 WHERE id=? AND status='running' AND cancel_requested=0''',
                 (status,phase,diagnosis,duration_seconds,now(),identifier))
+            if result.rowcount:
+                self.append_event(db, identifier, *final_event)
             return result.rowcount > 0

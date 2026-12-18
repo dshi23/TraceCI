@@ -1,6 +1,6 @@
 # TraceCI API
 
-Run `./scripts/start.sh` and open [interactive API documentation](http://127.0.0.1:8000/docs). Requests and responses are JSON except for redirects and patch downloads.
+Run `./scripts/start.sh` and open [interactive API documentation](http://127.0.0.1:8000/docs). Requests and responses are JSON except for redirects, event streams and patch downloads.
 
 ## Session
 
@@ -22,11 +22,16 @@ When OAuth is enabled, all other API paths require the session cookie except the
 | POST /api/investigations | Queue a manual task, e.g. `{"scenario":"discount","mode":"demo"}` |
 | GET /api/investigations | Latest 100 investigations |
 | GET /api/investigations/{id} | Task details, chronological events, before/after output and metrics |
+| GET /api/investigations/{id}/events?after=0 | Stream incremental updates and log entries over SSE |
 | POST /api/investigations/{id}/cancel | Cancel queued or running work |
 | POST /api/investigations/{id}/retry | Create a distinct run for a completed manual task |
 | GET /api/investigations/{id}/patch | Download the candidate diff when available |
 
 Manual scenarios are discount, shipping and pagination. Modes are demo and model. Jobs progress from queued to running and finish as succeeded, failed or cancelled. A blocked notification uses status failed and phase blocked. A candidate diff can exist before verification. Check status and tests before applying any patch. Capacity is 30 active tasks. A full queue returns HTTP 429.
+
+### Streaming
+
+Use an EventSource with the same session cookie as the REST client. Pass the last received event ID as `after`. On reconnect, the `Last-Event-ID` header takes precedence. IDs are global, ordered and may have gaps. Each `trace` frame carries a JSON object with an `events` array of new records. The first frame includes current run fields. Merge subsequent field changes and append new events by ID. A final `done` frame ends the stream. Close the EventSource to stop automatic reconnection. Idle streams emit a comment every ten seconds.
 
 ## Public repositories
 

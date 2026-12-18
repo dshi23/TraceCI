@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 from .auth import install_auth
+from .stream import router as stream_router
 from .github import router as github_router, snapshot
 from .evaluation import score
 from .agent import Worker
@@ -75,10 +76,11 @@ def create_app(settings: Settings | None = None):
     app.state.store,app.state.worker,app.state.settings=store,worker,settings
     app.add_middleware(CORSMiddleware,allow_origins=[
         'http://localhost:5173','http://127.0.0.1:5173','http://localhost:8000','http://127.0.0.1:8000',
-        'http://localhost:4173','http://127.0.0.1:4173'],allow_methods=['GET','POST'],allow_headers=['Content-Type'])
+        'http://localhost:4173','http://127.0.0.1:4173'],allow_methods=['GET','POST'],allow_headers=['Content-Type', 'Last-Event-ID'])
 
     install_auth(app, settings)
     app.include_router(github_router)
+    app.include_router(stream_router)
 
     @app.middleware('http')
     async def local_write_origins(request,call_next):

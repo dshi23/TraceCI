@@ -2,7 +2,7 @@
 
 ```text
 Browser (React / TypeScript)
-         │ REST + polling
+         │ REST + SSE
          ▼
 FastAPI ───────────────► SQLite WAL or PostgreSQL
   │                       │ investigations, events, deliveries
@@ -69,9 +69,7 @@ business correctness or generalize to hidden requirements.
 
 **Storage.** SQLite keeps the local demo self-contained. An optional PostgreSQL database shares the same investigation, evaluation, event and webhook schema.
 
-**Polling instead of streaming:** persistent events are the source of truth; browser
-reconnects naturally recover history. Polling is sufficient at local scale. SSE can
-later add incremental delivery with a last-event cursor.
+**Live traces.** The selected run streams ordered log records over SSE. The API checks the persisted update timestamp every 250 ms while connected and reads only events beyond the cursor. Final state and its last event commit together. The browser can resume from the last ID and falls back to REST if streaming fails. The dashboard list still refreshes every 2.5 seconds.
 
 **One agent instead of multiple roles:** the tool loop already supports inspection,
 repair, and validation. Independent deterministic verification is more useful here

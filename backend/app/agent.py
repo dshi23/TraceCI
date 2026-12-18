@@ -168,8 +168,9 @@ class Worker:
                 if not passed:
                     raise ValueError('Original tests passed, but held-out verification failed. Review test output.')
             check()
-            if self.store.finish(identifier,'succeeded','complete',diagnosis,round(time.monotonic()-started,3)):
-                self.store.event(identifier,'success','Verified patch ready for review',after + '\nThe existing tests pass. Review business behavior before applying this patch. No pull request was created.')
+            self.store.finish(identifier, 'succeeded', 'complete', diagnosis, round(time.monotonic()-started, 3),
+                              ('success', 'Verified patch ready for review', after +
+                               '\nThe existing tests pass. Check business behavior before applying the patch.'))
         except Cancelled:
             if not self.stop.is_set():
                 self.store.update(identifier,status='cancelled',phase='cancelled',duration_seconds=round(time.monotonic()-started,3))
@@ -178,8 +179,8 @@ class Worker:
             message = str(error)
             if self.settings.api_key:
                 message = message.replace(self.settings.api_key, '[redacted]')
-            if self.store.finish(identifier,'failed','failed',message,round(time.monotonic()-started,3)):
-                self.store.event(identifier,'error','Investigation stopped',message)
+            self.store.finish(identifier, 'failed', 'failed', message, round(time.monotonic()-started, 3),
+                              ('error', 'Investigation stopped', message))
         finally:
             if workdir.exists():
                 shutil.rmtree(workdir,ignore_errors=True)
