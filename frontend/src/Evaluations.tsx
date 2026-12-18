@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Download, FlaskConical, Play } from 'lucide-react';
-import { api } from './api';
+import { api, providerLabel } from './api';
 import type { Health, Mode, Status } from './api';
 
 type Trial = {
@@ -59,15 +59,15 @@ export function Evaluations({ health, onInspect }: {
       <div className="p0-actions">
         <select aria-label="Evaluation mode" className="p0-select" value={mode} disabled={posting}
           onChange={event => {setMode(event.target.value as Mode); setCost(false);}}>
-          <option value="demo">Offline baseline</option><option value="model">{health?.provider === 'openai' ? 'OpenAI' : 'Anthropic'} model</option>
+          <option value="demo">Offline baseline</option><option value="model">{providerLabel(health)} model</option>
         </select>
         <button className="button primary" disabled={posting || !health?.worker_alive || (mode === 'model' && (!health.model_configured || !cost))}
           onClick={() => void launch()}><Play size={14}/>{posting ? 'Starting…' : 'Run evaluation'}</button>
       </div>
       {mode === 'demo' ? <p>Baseline runs apply known fixes. Only model runs measure AI repairs.</p> :
-        !health?.model_configured ? <p>Configure OpenAI or Anthropic credentials and Docker in the backend to run this evaluation.</p> :
+        !health?.model_configured ? <p>Configure DeepSeek, OpenAI or Anthropic credentials and Docker in the backend to run this evaluation.</p> :
         <label className="approval"><input type="checkbox" checked={cost} onChange={e => setCost(e.target.checked)}/>
-          Run all three tasks with {health.model_name}. This sends sample code and test output to {health.provider === 'openai' ? 'OpenAI' : 'Anthropic'} and may incur charges.</label>}
+          Run all three tasks with {health.model_name}. This sends sample code and test output to {providerLabel(health)} and may incur charges.</label>}
       {error && <p className="p0-error" role="alert">{error} <button onClick={() => {setError(''); setRevision(n => n+1);}}>Refresh</button></p>}
     </section>
     {!batches.length && !loading && !error && <div className="empty-state compact"><h3>No evaluations yet</h3>

@@ -76,5 +76,48 @@ def append_results(provider, history, results):
     if provider == 'openai':
         history.extend({'type':'function_call_output', 'call_id':result['tool_use_id'],
                         'output':result['content']} for result in results)
+    elif provider == 'deepseek':
+        history.extend({'role':'tool', 'tool_call_id':result['tool_use_id'],
+                        'content':result['content']} for result in results)
     else:
         history.append({'role':'user','content':results})
+
+
+def deepseek_turn(client, settings, history, tools):
+    functions = [
+        {'type':'function', 'function':{
+            'name':tool['name'], 'description':tool['description'], 'parameters':tool['input_schema']
+        }} for tool in tools
+    ]
+    body = provider_body(client.post('https://api.deepseek.com/chat/completions',
+        headers={'Authorization':'Bearer ' + settings.api_key},
+        json={'model':settings.model, 'stream':False, 'thinking':{'type':'disabled'},
+              'max_tokens':4096, 'tools':functions,
+              'messages':[{'role':'system', 'content':SYSTEM}, *history]}))
+    calls = []
+    try:
+        choice = body['choices'][0]
+        message = choice['message']
+        raw_calls = message.get('tool_calls') or []
+        reason = choice['finish_reason']
+        if reason != ('tool_calls' if raw_calls else 'stop'):
+            raise ValueError
+        text = (message.get('content') or '').strip()
+        assistant = {'role':'assistant', 'content':text or None}
+        if raw_calls:
+            assistant['tool_calls'] = raw_calls
+        for call in raw_calls:
+            detail = call['function']
+            args = json.loads(detail['arguments'])
+            if call['type'] != 'function' or not isinstance(args, dict):
+                raise ValueError
+            calls.append({'id':call['id'], 'name':detail['name'], 'input':args})
+    except (TypeError, IndexError, KeyError, AttributeError, ValueError) as exc:
+        raise ValueError('Incomplete or invalid DeepSeek response.') from exc
+    history.append(assistant)
+    usage = body.get('usage') or {}
+    return Turn(calls, text, {'input_tokens':usage.get('prompt_tokens'),
+                              'output_tokens':usage.get('completion_tokens')})
+
+
+PROVIDERS = {'anthropic':anthropic_turn, 'openai':openai_turn, 'deepseek':deepseek_turn}

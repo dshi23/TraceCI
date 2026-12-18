@@ -22,7 +22,7 @@ export interface Investigation {
   metrics?: { duration_seconds: number; tool_calls: number };
   error?: string;
 }
-export interface Health { provider: "openai" | "anthropic"; model_name: string | null; repair_repos: string[]; worker_alive: boolean; status: string; execution_mode: string; model_configured: boolean }
+export interface Health { provider: "openai" | "anthropic" | "deepseek"; model_name: string | null; repair_repos: string[]; worker_alive: boolean; status: string; execution_mode: string; model_configured: boolean }
 export interface Scenario { id: string; name: string; description: string }
 
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
@@ -41,3 +41,6 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
   }
   return response.json() as Promise<T>;
 }
+
+export const providerLabel = (health: Health | null) =>
+  health ? ({openai: 'OpenAI', anthropic: 'Anthropic', deepseek: 'DeepSeek'})[health.provider] : 'AI';

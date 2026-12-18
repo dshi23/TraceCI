@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AlertCircle, ArrowUpRight, CheckCircle2, FolderGit2, GitBranch, Github, Search } from 'lucide-react';
-import { api } from './api';
+import { api, providerLabel } from './api';
 import type { Health, Investigation } from './api';
 
 type Run = {
@@ -124,7 +124,7 @@ function Repair({ details, repo, health, onStart }: Actions & { details: Details
       {!allowed ? <p>Read only. Set TRACE_REPAIR_REPOS to include this trusted repository and restart to enable repairs.</p> :
         !health?.model_configured ? <p>Model credentials and a local Docker image are required.</p> :
           <label className="approval"><input type="checkbox" checked={approved} onChange={e => setApproved(e.target.checked)}/>
-            I trust this commit and approve running these files in Docker and sharing their contents and test output with {health.provider === 'openai' ? 'OpenAI' : 'Anthropic'} ({health.model_name}). Charges may apply.</label>}
+            I trust this commit and approve running these files in Docker and sharing their contents and test output with {providerLabel(health)} ({health.model_name}). Charges may apply.</label>}
     </>}
     {message && <p role="alert" className="p0-error">{message}</p>}
     <button className="button primary" disabled={working || !source || !tests || (!!preview && (!approved || !allowed || !health?.model_configured))}

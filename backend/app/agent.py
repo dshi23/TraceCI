@@ -6,7 +6,7 @@ import threading
 import time
 import httpx
 from .db import Store
-from .providers import openai_turn, anthropic_turn, append_results
+from .providers import PROVIDERS, append_results
 from .config import Settings
 from .evaluation import HOLDOUT
 from .execution import Cancelled, BudgetExceeded, run_tests
@@ -188,7 +188,7 @@ class Worker:
     def model_investigation(self, scenario, workdir, identifier, before, check, test):
         messages = [{'role':'user','content':f'Investigate and minimally fix a failing Python CI build. Files: {scenario.filename}, test_regression.py.\nFailure output:\n{before}'}]
         calls = 0
-        request_turn = openai_turn if self.settings.provider == 'openai' else anthropic_turn
+        request_turn = PROVIDERS[self.settings.provider]
         with httpx.Client(timeout=httpx.Timeout(45,connect=10),follow_redirects=False) as client:
             for _ in range(10):
                 check()

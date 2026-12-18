@@ -26,12 +26,14 @@ class Settings:
     @classmethod
     def from_env(cls):
         provider = os.getenv('TRACE_PROVIDER','').lower().strip()
+        defaults = {'deepseek':'deepseek-flash', 'openai':'gpt-5.4-mini', 'anthropic':''}
         if not provider:
-            if os.getenv('OPENAI_API_KEY') and os.getenv('ANTHROPIC_API_KEY'):
-                raise ValueError('Select TRACE_PROVIDER=openai or anthropic when both keys are set.')
-            provider = 'anthropic' if os.getenv('ANTHROPIC_API_KEY') else 'openai'
-        if provider not in ('anthropic', 'openai'):
-            raise ValueError('TRACE_PROVIDER must be openai or anthropic.')
+            configured = [name for name in defaults if os.getenv(name.upper()+'_API_KEY', '').strip()]
+            if len(configured) > 1:
+                raise ValueError('Select TRACE_PROVIDER when multiple provider keys are set.')
+            provider = configured[0] if configured else 'deepseek'
+        if provider not in defaults:
+            raise ValueError('TRACE_PROVIDER must be deepseek, openai or anthropic.')
         prefix = provider.upper()
         return cls(
             data_dir=Path(os.environ.get('CI_DATA_DIR', str(ROOT / 'data'))).resolve(),
@@ -42,7 +44,7 @@ class Settings:
             origin=os.getenv('TRACE_ORIGIN', 'http://127.0.0.1:8000').rstrip('/'),
             provider=provider,
             api_key=os.getenv(prefix+'_API_KEY', '').strip(),
-            model=os.getenv(prefix+'_MODEL', '').strip() or ('gpt-5.4-mini' if provider=='openai' else ''),
+            model=os.getenv(prefix+'_MODEL', '').strip() or defaults[provider],
             webhook_secret=os.environ.get('GITHUB_WEBHOOK_SECRET', ''),
             docker_image=os.environ.get('CI_DOCKER_IMAGE', 'python:3.12-slim'),
             step_delay=float(os.environ.get('CI_STEP_DELAY', '0.4')),
