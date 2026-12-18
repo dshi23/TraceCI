@@ -227,18 +227,22 @@ class Store:
             raise ValueError('Invalid investigation fields')
         with self.connect() as db:
             names = list(values) + ['updated_at']
-            db.execute('UPDATE investigations SET ' + ','.join(f'{name}=?' for name in names) + ' WHERE id=?',
+            db.execute('UPDATE investigations SET ' + ','.join(f'{name}=?' for name in names) + " WHERE id=? AND status<>'cancelled'",
                        [*values.values(), now(), identifier])
 
     @staticmethod
-    def append_event(db, identifier, kind, title, detail=''):
-        db.execute('INSERT INTO events(investigation_id,created_at,kind,title,detail) VALUES(?,?,?,?,?)',
-                   (identifier, now(), kind, title, str(detail)[:24000]))
-        db.execute('UPDATE investigations SET updated_at=? WHERE id=?', (now(), identifier))
+    def append_event(db, identifier, kind, title, detail='', *, active_only=False):
+        # Lock the row before appending. A stale worker cannot write past cancellation.
+        query = "UPDATE investigations SET updated_at=? WHERE id=?"
+        if active_only:
+            query += " AND status IN ('queued','running')"
+        if db.execute(query, (now(), identifier)).rowcount:
+            db.execute('INSERT INTO events(investigation_id,created_at,kind,title,detail) VALUES(?,?,?,?,?)',
+                       (identifier, now(), kind, title, str(detail)[:24000]))
 
     def event(self, identifier, kind, title, detail=''):
         with self.connect() as db:
-            self.append_event(db, identifier, kind, title, detail)
+            self.append_event(db, identifier, kind, title, detail, active_only=True)
 
     def pending(self):
         with self.connect() as db:
@@ -261,10 +265,11 @@ class Store:
     def cancel(self, identifier):
         with self.connect() as db:
             self.lock(db)
-            row = db.execute('SELECT status FROM investigations WHERE id=?', (identifier,)).fetchone()
-            if not row or row['status'] in TERMINAL:
+            result = db.execute("""UPDATE investigations SET cancel_requested=1, status='cancelled',
+                                   phase='cancelled', updated_at=?
+                                   WHERE id=? AND status IN ('queued','running')""", (now(), identifier))
+            if not result.rowcount:
                 return False
-            db.execute("UPDATE investigations SET cancel_requested=1, status='cancelled', phase='cancelled',updated_at=? WHERE id=?", (now(), identifier))
             self.append_event(db, identifier, 'warning', 'Investigation cancelled', 'Cancellation requested; any active test process will be stopped.')
         return True
 

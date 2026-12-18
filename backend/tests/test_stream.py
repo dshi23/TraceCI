@@ -51,3 +51,19 @@ def test_stream_checks_cursor_auth_and_cancelled_state(tmp_path):
     protected = Settings(data_dir=tmp_path, client_id='id', client_secret='test', owner_id='1')
     with TestClient(create_app(protected), base_url=protected.origin) as client:
         assert client.get(url + '/events').status_code == 401
+
+
+def test_worker_cannot_publish_after_cancel(tmp_path):
+    app = create_app(Settings(data_dir=tmp_path))
+    store = app.state.store
+    job = store.create('discount', 'demo', 'example/repo', 'sha', 'main', 'example')
+    identifier = job['id']
+    assert store.claim()['id'] == identifier
+    assert store.cancel(identifier)
+    # A worker passed its pre-step check just before cancellation.
+    store.update(identifier, phase='checkout')
+    store.event(identifier, 'info', 'Prepared immutable fixture')
+    assert not store.finish(identifier, 'succeeded', 'complete', 'done', .1, ('success', 'done'))
+    item = store.get(identifier)
+    assert item['phase'] == item['status'] == 'cancelled'
+    assert [event['title'] for event in item['events']] == ['Investigation cancelled']
