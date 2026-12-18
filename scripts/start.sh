@@ -10,4 +10,4 @@ echo "TraceCI dashboard: http://127.0.0.1:${PORT:-8000}"
 echo "API documentation: http://127.0.0.1:${PORT:-8000}/docs"
 ENV_ARGS=()
 if [[ -f .env ]]; then ENV_ARGS=(--env-file .env); fi
-exec .venv/bin/python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port "${PORT:-8000}" "${ENV_ARGS[@]}"
+exec .venv/bin/python -m uvicorn app.main:app --no-access-log --app-dir backend --host 127.0.0.1 --port "${PORT:-8000}" "${ENV_ARGS[@]}"

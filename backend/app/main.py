@@ -1,4 +1,4 @@
-"""Local-first HTTP API. Bind to loopback; no remote-authentication boundary is implied."""
+"""Local-first HTTP API with optional single-owner OAuth."""
 from contextlib import asynccontextmanager
 import hashlib
 import hmac
@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
+from .auth import install_auth
 from .agent import Worker
 from .config import ROOT, Settings
 from .db import Store, TERMINAL, QueueFull
@@ -49,11 +50,13 @@ def create_app(settings: Settings | None = None):
         'http://localhost:5173','http://127.0.0.1:5173','http://localhost:8000','http://127.0.0.1:8000',
         'http://localhost:4173','http://127.0.0.1:4173'],allow_methods=['GET','POST'],allow_headers=['Content-Type'])
 
+    install_auth(app, settings)
+
     @app.middleware('http')
     async def local_write_origins(request,call_next):
         if request.method=='POST' and not request.url.path.startswith('/api/webhooks/'):
             origin=request.headers.get('origin')
-            if origin:
+            if origin and origin != settings.origin:
                 try:
                     parsed = urlsplit(origin)
                     allowed = (parsed.scheme == 'http' and parsed.hostname in {'localhost','127.0.0.1'}

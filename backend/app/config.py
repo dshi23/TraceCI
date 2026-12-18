@@ -16,10 +16,19 @@ class Settings:
     job_timeout: float = 180.0
     max_tool_calls: int = 24
 
+    client_id: str = ''
+    client_secret: str = ''
+    owner_id: str = ''
+    origin: str = 'http://127.0.0.1:8000'
+
     @classmethod
     def from_env(cls):
         return cls(
             data_dir=Path(os.environ.get('CI_DATA_DIR', str(ROOT / 'data'))).resolve(),
+            client_id=os.getenv('GITHUB_CLIENT_ID', '').strip(),
+            client_secret=os.getenv('GITHUB_CLIENT_SECRET', '').strip(),
+            owner_id=os.getenv('GITHUB_OWNER_ID', '').strip(),
+            origin=os.getenv('TRACE_ORIGIN', 'http://127.0.0.1:8000').rstrip('/'),
             api_key=os.environ.get('ANTHROPIC_API_KEY', ''),
             model=os.environ.get('ANTHROPIC_MODEL', ''),
             webhook_secret=os.environ.get('GITHUB_WEBHOOK_SECRET', ''),

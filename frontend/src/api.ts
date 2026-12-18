@@ -30,6 +30,7 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
     ...options,
     headers: { 'Content-Type': 'application/json', ...options?.headers },
   });
+  if (response.status === 401 && path !== '/auth/session') location.replace('/?auth=expired');
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
     try {

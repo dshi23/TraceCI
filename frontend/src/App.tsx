@@ -26,7 +26,7 @@ function Badge({ run }: { run: Investigation }) {
   return <span className={`status-badge ${run.status}`}><StatusIcon status={run.status} />{run.phase === 'blocked' ? 'Blocked' : names[run.status]}</span>;
 }
 
-export default function App() {
+export default function App({ login }: { login: string | null }) {
   const [page, setPage] = useState<Page>('overview');
   const [health, setHealth] = useState<Health | null>(null);
   const [runs, setRuns] = useState<Investigation[]>([]);
@@ -113,7 +113,10 @@ export default function App() {
     </aside>
 
     <div className="main-shell">
-      <header className="topbar"><div className="breadcrumb"><span>Workspace</span><ChevronRight size={13} /><strong>{({ overview: 'Overview', investigations: 'Investigations', guide: 'How it works', settings: 'Configuration' })[page]}</strong></div><div className="topbar-right"><span className="local-chip"><span />LOCAL ENVIRONMENT</span><span className="user-avatar">DE</span></div></header>
+      <header className="topbar"><div className="breadcrumb"><span>Workspace</span><ChevronRight size={13} /><strong>{({ overview: 'Overview', investigations: 'Investigations', guide: 'How it works', settings: 'Configuration' })[page]}</strong></div><div className="topbar-right"><span className="local-chip"><span />LOCAL ENVIRONMENT</span>{login ? <button className="session-exit" onClick={async () => {
+        try { await api('/auth/logout', { method: 'POST' }); location.replace('/'); }
+        catch { setToast('Could not sign out. Try again.'); }
+      }}>@{login} · Sign out</button> : <span className="user-avatar">DE</span>}</div></header>
       <main>
         {error && <div className="error-banner" role="alert"><XCircle size={17} /><span>Cannot reach the API. {error}. Start the backend on port 8000.</span><button onClick={() => void refresh()}>Reconnect <RefreshCw size={13} /></button></div>}
         {(page === 'overview' || page === 'investigations') && <>

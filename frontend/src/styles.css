@@ -11,3 +11,9 @@
 
 /* Keep secondary information readable against the light workspace surface. */
 .page-heading p{color:#788376}.intro-copy p{color:#6e7f65}.stat-label{color:#73816f}.stat-card p{color:#84917c}.search-field input::placeholder{color:#8c9982}.filterbar select{color:#7e8f70}.empty-state p{color:#7d8b71}.empty-footnote{color:#94a087}.run-title{color:#3e5435}.run-repo{color:#7f906f}.run-identifiers{color:#8c9b7d}.run-bottom>span:last-child{color:#8e9c80}.detail-meta>span,.detail-meta>button{color:#829374}.event-header strong{color:#607c4d}.event-header time{color:#93a282}.event-details summary{color:#83976e}.event-details pre{color:#70845d}.diagnosis p{color:#728b5a}.diagnosis>span{color:#8a9f73}.detail-footer>span{color:#91a27f}.guide-steps p,.info-card p,.info-card ul{color:#7b8c6b}.info-card h3{color:#718958}.modal-description{color:#7d916a}.scenario-option p{color:#879d71}.modal-notice{color:#8b9d78}.settings-list dt{color:#839673}.settings-list dd{color:#708b56}.page-footnote{color:#96a58a}.app-footer{color:#99a68d}
+
+.login-page{display:grid;place-items:center;background:#12211f;min-height:100vh;padding:22px}
+.login-card{width:min(100%,410px);background:white;padding:36px;border-radius:18px;display:grid;gap:18px;box-shadow:0 24px 60px #0003}
+.login-card p{color:#50655d;line-height:1.6}.login-card [role=alert]{color:#922f31}
+.login-card h1{font-size:28px;letter-spacing:-.9px}.login-card .button{justify-content:center}
+.session-exit{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:650;color:#285c4e}
