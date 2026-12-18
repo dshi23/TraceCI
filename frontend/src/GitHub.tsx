@@ -21,6 +21,7 @@ export function GitHub({ incoming, health, onStart }: Actions & { incoming: Inve
   const [error, setError] = useState('');
   async function load(name: string, id?: number) {
     setError(''); setBusy(true); setInspection(undefined);
+    if (repo !== name) { setRuns([]); setRepo(''); }
     try {
       const params = '?repo=' + encodeURIComponent(name);
       if (id) {
@@ -53,7 +54,9 @@ export function GitHub({ incoming, health, onStart }: Actions & { incoming: Inve
     {repo && <div className="repo-grid">
       <section className="info-card">
         <div className="info-heading"><FolderGit2 size={19}/><h2>{repo}</h2></div>
-        <p>Latest 30 completed runs · select a failure to inspect</p>
+        <p>{runs.some(run => ['failure','timed_out'].includes(run.conclusion))
+          ? 'Latest 30 completed runs · select a failure to inspect'
+          : runs.length ? 'No failures in the latest completed runs.' : 'Completed runs'}</p>
         <div className="gh-runs">{runs.map(run => {
           const failed = ['failure','timed_out'].includes(run.conclusion);
           return <button key={run.id} disabled={!failed || busy} aria-pressed={inspection?.run.id === run.id}
@@ -83,7 +86,10 @@ export function GitHub({ incoming, health, onStart }: Actions & { incoming: Inve
 
 function Repair({ details, repo, health, onStart }: Actions & { details: Details; repo: string }) {
   const testFiles = details.files.filter(path => path.split('/').pop()?.startsWith('test'));
-  const modules = details.files.filter(path => !testFiles.includes(path));
+  const modules = details.files.filter(path => {
+    const file = path.split('/').pop() || '';
+    return !file.startsWith('test') && !file.startsWith('__') && !file.endsWith('_test.py');
+  });
   const [source, setSource] = useState(modules[0] || '');
   const [tests, setTests] = useState(testFiles[0] || '');
   const [preview, setPreview] = useState<{code: string; suite: string}>();

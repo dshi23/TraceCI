@@ -48,3 +48,16 @@
 .eval-row strong{margin-right:auto;text-transform:capitalize;color:#183b30}
 @media(max-width:650px){.eval-stats{grid-template-columns:1fr 1fr}.eval-row{gap:6px}}
 @media(min-width:761px) and (max-height:840px){.sidebar-note{display:none}.sidebar-footer{margin-top:auto}}
+
+/* Keep evidence, outcomes and controls legible beside the code diff. */
+.info-card p,.info-card h3,.detail-tabs>button,.event-details summary,.run-repo,
+.run-identifiers,.run-bottom>span:last-child,.patch-note,.detail-footer>span{color:#526454;font-size:11px}
+.info-card p,.run-title,.detail-tabs>button,.text-button{font-size:12px}
+.info-heading h2,.info-card h3,.text-button,.detail-tabs>button.active{color:#2c563c}
+.status-badge,.status-badge.cancelled{color:#55594d;font-size:10px}
+.status-badge.succeeded,.status-badge.running{color:#336c41}.status-badge.failed{color:#9a4528}
+.diff-view,.test-output pre,.event-details pre,.config-code{font-size:12px;line-height:1.7}
+.test-output pre,.config-code{color:#d5ebca}.event-details pre,.diff-view>div,.diff-view .diff-file{color:#354437}
+.diff-view .diff-added{color:#185229}.diff-view .diff-removed{color:#8c342c}.diff-view .diff-hunk{color:#40633c}
+.line-number{font-size:10px;color:#64725c}.detail-footer{flex-wrap:wrap}.p0-detail h3{margin:0;font-size:14px}
+@media(max-width:520px){.detail-tabs{gap:13px;flex-wrap:wrap}.detail-tabs>button{font-size:10px}.text-button{font-size:10px}.run-bottom>span:last-child{font-size:10px}.eval-heading{flex-wrap:wrap}}
