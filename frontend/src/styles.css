@@ -17,3 +17,22 @@
 .login-card p{color:#50655d;line-height:1.6}.login-card [role=alert]{color:#922f31}
 .login-card h1{font-size:28px;letter-spacing:-.9px}.login-card .button{justify-content:center}
 .session-exit{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:650;color:#285c4e}
+
+.source-connect,.repo-grid>section,.p0-detail{min-width:0;overflow-wrap:anywhere}
+.repo-form,.p0-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.repo-form input,.p0-detail select,.p0-select{font:inherit;font-size:13px;color:#244438;border:1px solid #d7e1d7;border-radius:7px;background:white;padding:11px;min-width:0}
+.repo-form input{flex:1 1 200px}
+.repo-form .button,.p0-actions .button{margin:0}
+.repo-grid{display:grid;grid-template-columns:minmax(260px,2fr) minmax(0,3fr);gap:18px;margin-top:18px;align-items:start}
+.gh-runs{margin-top:16px;max-height:510px;overflow:auto}
+.gh-run{display:flex;align-items:center;border:1px solid transparent;border-bottom-color:#e6ebe5;text-align:left;gap:10px;width:100%;padding:14px 10px;border-radius:6px}
+.gh-run:hover:enabled,.gh-run[aria-pressed=true]{background:#f2f9eb;border-color:#bddaab}
+.gh-run small,.gh-job p{display:block;color:#5f7066;margin-top:5px;font-size:11px}
+.gh-run strong,.p0-detail summary{font-size:13px;cursor:pointer}
+.p0-detail{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.p0-detail pre.config-code{max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-all;line-height:1.5}
+.gh-job{border-left:3px solid #dc8d66;background:#fcf6f1;padding:12px;font-size:13px}
+.p0-error[role=alert]{color:#ad422b;margin-top:10px}.incoming{margin-top:14px}
+@media(min-width:761px){.sidebar{overflow-y:auto}.sidebar-note{padding:10px 0 0}}
+@media(max-width:900px){.repo-grid{grid-template-columns:1fr}.gh-runs{max-height:275px}}
+@media(max-width:760px){.sidebar nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.sidebar .nav-item{font-size:10px}.session-exit{font-size:11px}.local-chip{display:none}}

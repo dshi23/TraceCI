@@ -155,12 +155,12 @@ class Store:
             identifier = None
             if metadata:
                 identifier, timestamp = uuid.uuid4().hex[:12], now()
-                diagnosis = ('Webhook accepted and signature verified. External repository execution is disabled in this starter. '
-                             'No remote code was downloaded or executed. Use a bundled scenario to test the investigation workflow.')
+                diagnosis = ('Webhook accepted and signature verified. Waiting for manual review. '
+                             'No remote code was downloaded or executed. Inspect the failed workflow on the GitHub tab.')
                 db.execute('''INSERT INTO investigations
                     (id,scenario,mode,status,phase,repository,commit_sha,branch,title,created_at,updated_at,source,diagnosis)
                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-                    (identifier, 'external', 'demo', 'failed', 'blocked', metadata['repository'],metadata['commit_sha'],
+                    (identifier, metadata.get('run_id', 'external'), 'demo', 'failed', 'blocked', metadata['repository'],metadata['commit_sha'],
                      metadata['branch'], metadata['title'],timestamp,timestamp,'github',diagnosis))
                 db.execute('INSERT INTO events(investigation_id,created_at,kind,title,detail) VALUES(?,?,?,?,?)',
                            (identifier,timestamp,'warning','External execution disabled',diagnosis))

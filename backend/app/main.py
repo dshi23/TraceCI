@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 from .auth import install_auth
+from .github import router as github_router
 from .agent import Worker
 from .config import ROOT, Settings
 from .db import Store, TERMINAL, QueueFull
@@ -51,6 +52,7 @@ def create_app(settings: Settings | None = None):
         'http://localhost:4173','http://127.0.0.1:4173'],allow_methods=['GET','POST'],allow_headers=['Content-Type'])
 
     install_auth(app, settings)
+    app.include_router(github_router)
 
     @app.middleware('http')
     async def local_write_origins(request,call_next):
@@ -172,6 +174,8 @@ def create_app(settings: Settings | None = None):
                         'branch':run.get('head_branch'),'title':run.get('name') or 'Failed GitHub workflow'}
                 if any(not isinstance(value,str) or not value or len(value)>300 for value in fields.values()):
                     raise HTTPException(400,'Invalid workflow metadata.')
+                if type(run.get('id')) is int and run['id'] > 0:
+                    fields['run_id'] = str(run['id'])
                 metadata=fields
         result,duplicate=store.record_webhook(delivery,metadata)
         return {'accepted':True,'duplicate':duplicate,'outcome':result['outcome'],
