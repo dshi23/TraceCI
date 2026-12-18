@@ -49,7 +49,7 @@ class Approved(Selection):
 
 def create_app(settings: Settings | None = None):
     settings = settings or Settings.from_env()
-    store = Store(settings.data_dir/'traceci.db')
+    store = Store(settings.data_dir/'traceci.db', settings.database_url)
     worker = Worker(store,settings)
     cached_docker = {'at':0.0,'available':False,'reason':'Not checked yet.'}
 
@@ -116,7 +116,8 @@ def create_app(settings: Settings | None = None):
     @app.get('/api/health')
     def health():
         configured=model_health()
-        return {'status':'ok','worker_alive':bool(worker.thread and worker.thread.is_alive()),'execution_mode':'trusted-fixtures','model_configured':configured,
+        return {'status':'ok','database':'postgresql' if settings.database_url else 'sqlite',
+                'worker_alive':bool(worker.thread and worker.thread.is_alive()),'execution_mode':'trusted-fixtures','model_configured':configured,
                 'provider':settings.provider,'model_name':settings.model or None,'docker_available':cached_docker['available'],
                 'docker_reason':cached_docker['reason'],'webhook_configured':bool(settings.webhook_secret),
                 'external_execution_enabled':bool(settings.repair_repos),

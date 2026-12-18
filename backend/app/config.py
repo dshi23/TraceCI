@@ -23,6 +23,12 @@ class Settings:
     owner_id: str = ''
     origin: str = 'http://127.0.0.1:8000'
 
+    database_url: str = ''
+
+    def __post_init__(self):
+        if self.database_url and not self.database_url.startswith(('postgresql://', 'postgres://')):
+            raise ValueError('TRACE_DATABASE_URL must be a PostgreSQL URL.')
+
     @classmethod
     def from_env(cls):
         provider = os.getenv('TRACE_PROVIDER','').lower().strip()
@@ -36,6 +42,7 @@ class Settings:
             raise ValueError('TRACE_PROVIDER must be deepseek, openai or anthropic.')
         prefix = provider.upper()
         return cls(
+            database_url=os.getenv('TRACE_DATABASE_URL', '').strip(),
             data_dir=Path(os.environ.get('CI_DATA_DIR', str(ROOT / 'data'))).resolve(),
             repair_repos=tuple(name.strip().lower() for name in os.getenv('TRACE_REPAIR_REPOS', '').split(',') if name.strip()),
             client_id=os.getenv('GITHUB_CLIENT_ID', '').strip(),

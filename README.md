@@ -23,6 +23,12 @@ Visit [the dashboard](http://127.0.0.1:8000). Keep one API process running on lo
 - **Public GitHub inspection** — Open **GitHub**, enter `owner/repository`, then select a failed or timed-out workflow. The app shows the latest 30 completed runs, failed steps, a bounded log excerpt when available and eligible Python files at that commit. Anonymous GitHub API requests can be rate-limited or denied log access.
 - **Repair quality** — Select **Evaluations → Offline baseline → Run evaluation**. Open a result to inspect its tests or use **Report** to save JSON.
 
+## Local persistence
+
+By default the API uses SQLite in `data/traceci.db`. To use PostgreSQL, set `TRACE_DATABASE_URL` in `.env` to the URL of a dedicated database, then restart. The database user needs permission to create tables and indexes. Switching stores starts a separate history. Unset the URL to reopen the original SQLite history. Finish active jobs before switching.
+
+Run the PostgreSQL integration tests by setting `TRACE_TEST_DATABASE_URL` to a disposable local database. Each test creates and removes its own schema.
+
 ## Enable a model
 
 Create a local configuration if you have not already done so.

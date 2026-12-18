@@ -4,7 +4,7 @@
 Browser (React / TypeScript)
          │ REST + polling
          ▼
-FastAPI ───────────────► SQLite WAL
+FastAPI ───────────────► SQLite WAL or PostgreSQL
   │                       │ investigations, events, deliveries
   │ lifecycle             │ transactional claim
   ▼                       ▼
@@ -39,7 +39,7 @@ from a fresh copy of the original source/tests. This is **at-least-once executio
 it is not instruction-level checkpointing and may repeat provider calls after a crash.
 History and partial evidence remain visible. Provider billing is not exactly-once.
 
-SQLite uses a separate connection per operation and a write transaction to claim work.
+Each operation opens a separate connection. Short write transactions use SQLite BEGIN IMMEDIATE or a PostgreSQL transaction advisory lock to serialize queue admission, claims and webhook deduplication.
 This version has one worker thread in one API process. Starting multiple API processes
 would make startup recovery interfere with live work, so it is unsupported.
 
@@ -66,9 +66,7 @@ business correctness or generalize to hidden requirements.
 
 ## Decisions
 
-**SQLite instead of Redis/Postgres:** a zero-service local setup makes the project easy
-to run and test. The job-store interface keeps a future migration small. SQLite's
-single-writer limit and the in-process lifecycle are explicit constraints.
+**Storage.** SQLite keeps the local demo self-contained. An optional PostgreSQL database shares the same investigation, evaluation, event and webhook schema.
 
 **Polling instead of streaming:** persistent events are the source of truth; browser
 reconnects naturally recover history. Polling is sufficient at local scale. SSE can

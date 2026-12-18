@@ -25,3 +25,24 @@ def configure_runner(monkeypatch):
 
         monkeypatch.setattr(agent, 'run_tests', simulate)
     return configure
+
+
+@pytest.fixture
+def postgres_url():
+    """Never mutate shared tables. Every test owns a random schema."""
+    import uuid
+    from urllib.parse import urlencode
+
+    url = os.getenv('TRACE_TEST_DATABASE_URL')
+    if not url:
+        pytest.skip('Set TRACE_TEST_DATABASE_URL to run PostgreSQL integration tests.')
+    import psycopg
+    from psycopg import sql
+
+    schema = 'test_' + uuid.uuid4().hex
+    with psycopg.connect(url, autocommit=True) as db:
+        db.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
+        try:
+            yield url + ('&' if '?' in url else '?') + urlencode({'options': '-csearch_path=' + schema})
+        finally:
+            db.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(schema)))

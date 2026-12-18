@@ -1,4 +1,4 @@
-"""SQLite-backed queue. Each operation owns its connection; claims are atomic."""
+"""SQLite and PostgreSQL stores with atomic queue admission and claims."""
 import json
 import sqlite3
 import uuid
@@ -15,13 +15,23 @@ class QueueFull(Exception):
 def now():
     return datetime.now(timezone.utc).isoformat()
 
+class PostgresSession:
+    """Adapt the store's static qmark SQL to psycopg. Values stay bound parameters."""
+
+    def __init__(self, connection):
+        self.connection = connection
+
+    def execute(self, sql, params=()):
+        return self.connection.execute(sql.replace('?', '%s'), params)
+
+
 class Store:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, database_url: str = ''):
+        self.database_url = database_url
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
-        with self.connect() as db:
-            db.executescript('''
-                PRAGMA journal_mode=WAL;
+        event_key = 'BIGSERIAL PRIMARY KEY' if database_url else 'INTEGER PRIMARY KEY AUTOINCREMENT'
+        schema = f"""
                 CREATE TABLE IF NOT EXISTS investigations (
                     id TEXT PRIMARY KEY, scenario TEXT NOT NULL, mode TEXT NOT NULL,
                     status TEXT NOT NULL, phase TEXT NOT NULL, repository TEXT NOT NULL,
@@ -29,15 +39,16 @@ class Store:
                     created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
                     diagnosis TEXT NOT NULL DEFAULT '', patch TEXT NOT NULL DEFAULT '',
                     tests_before TEXT NOT NULL DEFAULT '', tests_after TEXT NOT NULL DEFAULT '',
-                    duration_seconds REAL NOT NULL DEFAULT 0, tool_calls INTEGER NOT NULL DEFAULT 0,
+                    duration_seconds DOUBLE PRECISION NOT NULL DEFAULT 0, tool_calls INTEGER NOT NULL DEFAULT 0,
                     cancel_requested INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT 'manual'
                 );
                 CREATE INDEX IF NOT EXISTS queue_status ON investigations(status, created_at);
                 CREATE TABLE IF NOT EXISTS events (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT, investigation_id TEXT NOT NULL,
+                    id {event_key}, investigation_id TEXT NOT NULL,
                     created_at TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL,
                     FOREIGN KEY(investigation_id) REFERENCES investigations(id)
                 );
+                CREATE INDEX IF NOT EXISTS trace_order ON events(investigation_id, id);
                 CREATE TABLE IF NOT EXISTS trials (
                     investigation_id TEXT PRIMARY KEY REFERENCES investigations(id),
                     batch TEXT NOT NULL, model TEXT NOT NULL, heldout INTEGER,
@@ -51,10 +62,25 @@ class Store:
                     delivery_id TEXT PRIMARY KEY, received_at TEXT NOT NULL, investigation_id TEXT,
                     outcome TEXT NOT NULL
                 );
-            ''')
+        """
+        with self.connect() as db:
+            if self.database_url:
+                self.lock(db)
+                for statement in schema.split(';'):
+                    if statement.strip():
+                        db.execute(statement)
+            else:
+                db.executescript('PRAGMA journal_mode=WAL;' + schema)
 
     @contextmanager
     def connect(self):
+        if self.database_url:
+            import psycopg
+            from psycopg.rows import dict_row
+
+            with psycopg.connect(self.database_url, row_factory=dict_row, connect_timeout=5) as conn:
+                yield PostgresSession(conn)
+            return
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
         try:
@@ -72,12 +98,18 @@ class Store:
         result.pop('cancel_requested', None)
         return result
 
-    @staticmethod
-    def reserve(db, size):
-        db.execute('BEGIN IMMEDIATE')
+    def lock(self, db):
+        # Serialize only short transactions (schema, admission, claim and dedupe).
+        if self.database_url:
+            db.execute('SELECT pg_advisory_xact_lock(843101)')
+        else:
+            db.execute('BEGIN IMMEDIATE')
+
+    def reserve(self, db, size):
+        self.lock(db)
         count = db.execute(
-            "SELECT COUNT(*) FROM investigations WHERE status IN ('queued','running')"
-        ).fetchone()[0]
+            "SELECT COUNT(*) AS active FROM investigations WHERE status IN ('queued','running')"
+        ).fetchone()['active']
         if count + size > 30:
             raise QueueFull
 
@@ -131,13 +163,14 @@ class Store:
 
     def batches(self):
         with self.connect() as db:
-            return [r[0] for r in db.execute(
-                'SELECT batch FROM trials GROUP BY batch ORDER BY MAX(rowid) DESC LIMIT 12')]
+            return [r['batch'] for r in db.execute(
+                """SELECT batch FROM trials JOIN investigations ON investigations.id=trials.investigation_id
+                   GROUP BY batch ORDER BY MAX(created_at) DESC, batch DESC LIMIT 12""")]
 
     def snapshot(self, identifier):
         with self.connect() as db:
             row = db.execute('SELECT payload FROM snapshots WHERE investigation_id=?', (identifier,)).fetchone()
-            return json.loads(row[0]) if row else None
+            return json.loads(row['payload']) if row else None
 
     def list(self):
         with self.connect() as db:
@@ -170,7 +203,7 @@ class Store:
 
     def claim(self):
         with self.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
+            self.lock(db)
             row = db.execute("SELECT * FROM investigations WHERE status='queued' ORDER BY created_at LIMIT 1").fetchone()
             if not row:
                 return None
@@ -179,7 +212,7 @@ class Store:
 
     def cancel(self, identifier):
         with self.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
+            self.lock(db)
             row = db.execute('SELECT status FROM investigations WHERE id=?', (identifier,)).fetchone()
             if not row or row['status'] in TERMINAL:
                 return False
@@ -190,7 +223,7 @@ class Store:
     def cancelled(self, identifier):
         with self.connect() as db:
             row = db.execute('SELECT cancel_requested FROM investigations WHERE id=?', (identifier,)).fetchone()
-            return not row or bool(row[0])
+            return not row or bool(row['cancel_requested'])
 
     def recover(self):
         with self.connect() as db:
@@ -207,7 +240,7 @@ class Store:
     def record_webhook(self, delivery_id, metadata=None):
         """Delivery dedupe and optional blocked record are one transaction."""
         with self.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
+            self.lock(db)
             previous = db.execute('SELECT * FROM deliveries WHERE delivery_id=?', (delivery_id,)).fetchone()
             if previous:
                 return dict(previous), True
