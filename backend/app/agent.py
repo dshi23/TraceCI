@@ -3,6 +3,7 @@ import difflib
 from pathlib import Path
 import shutil
 import threading
+import uuid
 import time
 import httpx
 from .db import Store
@@ -39,6 +40,9 @@ class Worker:
         self.thread = threading.Thread(target=self.loop, name='ci-investigation-worker', daemon=True)
         self.thread.start()
 
+    def alive(self):
+        return bool(self.thread and self.thread.is_alive())
+
     def shutdown(self):
         self.stop.set()
         self.wakeup.set()
@@ -57,7 +61,9 @@ class Worker:
     def investigate(self, item):
         identifier = item['id']
         started = time.monotonic()
-        workdir = self.settings.data_dir / 'workspaces' / identifier
+        # A detached attempt must never clean up its replacement's workspace.
+        attempt = f'{identifier}-{uuid.uuid4().hex}' if self.settings.redis_url else identifier
+        workdir = self.settings.data_dir / 'workspaces' / attempt
         tool_calls = 0
 
         def check():

@@ -50,7 +50,11 @@ class Approved(Selection):
 def create_app(settings: Settings | None = None):
     settings = settings or Settings.from_env()
     store = Store(settings.data_dir/'traceci.db', settings.database_url)
-    worker = Worker(store,settings)
+    if settings.redis_url:
+        from .broker import Dispatcher
+        worker = Dispatcher(store, settings)
+    else:
+        worker = Worker(store, settings)
     cached_docker = {'at':0.0,'available':False,'reason':'Not checked yet.'}
 
     def model_health():
@@ -62,8 +66,10 @@ def create_app(settings: Settings | None = None):
     @asynccontextmanager
     async def lifespan(app):
         worker.start()
-        yield
-        worker.shutdown()
+        try:
+            yield
+        finally:
+            worker.shutdown()
 
     app = FastAPI(title='TraceCI',version='0.1.0',lifespan=lifespan)
     app.state.store,app.state.worker,app.state.settings=store,worker,settings
@@ -117,7 +123,8 @@ def create_app(settings: Settings | None = None):
     def health():
         configured=model_health()
         return {'status':'ok','database':'postgresql' if settings.database_url else 'sqlite',
-                'worker_alive':bool(worker.thread and worker.thread.is_alive()),'execution_mode':'trusted-fixtures','model_configured':configured,
+                'queue':'redis' if settings.redis_url else 'embedded',
+                'worker_alive':worker.alive(), 'execution_mode':'trusted-fixtures','model_configured':configured,
                 'provider':settings.provider,'model_name':settings.model or None,'docker_available':cached_docker['available'],
                 'docker_reason':cached_docker['reason'],'webhook_configured':bool(settings.webhook_secret),
                 'external_execution_enabled':bool(settings.repair_repos),

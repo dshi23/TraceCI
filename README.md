@@ -29,6 +29,22 @@ By default the API uses SQLite in `data/traceci.db`. To use PostgreSQL, set `TRA
 
 Run the PostgreSQL integration tests by setting `TRACE_TEST_DATABASE_URL` to a disposable local database. Each test creates and removes its own schema.
 
+### Optional Redis workers
+
+For a separate execution process, run local PostgreSQL and Redis instances and set these values in `.env`. Replace the example connection details with your own. Use a unique queue name for each database.
+
+```dotenv
+TRACE_DATABASE_URL=postgresql://user:password@127.0.0.1:5432/traceci
+TRACE_REDIS_URL=redis://127.0.0.1:6379/0
+TRACE_QUEUE_NAME=traceci
+```
+
+Run `./scripts/start.sh` in one terminal and `./scripts/worker.sh` in another. Check **Configuration** for PostgreSQL, Redis and a connected worker. More worker processes can consume the same queue. Keep the same model, trusted repositories, database and Redis settings across processes. Use direct PostgreSQL connections for session locks. Keep the API and databases on loopback.
+
+Only investigation IDs enter the Redis queue. The API reconciles missed deliveries every four seconds. Jobs stay queued while workers or Redis are offline. An interrupted job may repeat billable calls during recovery. To return to embedded mode, finish active work, stop all workers, unset `TRACE_REDIS_URL` and restart the API.
+
+Set both `TRACE_TEST_DATABASE_URL` and `TRACE_TEST_REDIS_URL` for the integration tests. Tests use a random PostgreSQL schema and queue namespace. GitHub Actions runs both services for each build.
+
 ## Enable a model
 
 Create a local configuration if you have not already done so.

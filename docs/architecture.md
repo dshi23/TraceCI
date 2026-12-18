@@ -8,7 +8,7 @@ FastAPI ───────────────► SQLite WAL or PostgreSQ
   │                       │ investigations, events, deliveries
   │ lifecycle             │ transactional claim
   ▼                       ▼
-Single worker / temporary workspace from bundled case or approved Git blobs
+Embedded worker or Redis consumers / temporary workspace from bundled case or approved Git blobs
   ├─ Offline: reviewed deterministic repair + real host unittest execution
   └─ Model: provider tool loop ──► constrained read/search/edit tools
                                  └─► restricted Docker test runner
@@ -34,14 +34,15 @@ A cancelled queued job is never claimed. A running cancellation is checked betwe
 steps and while test processes execute. Terminal updates do not overwrite a cancellation.
 Retry creates a new investigation rather than rewriting the previous record.
 
-On startup, interrupted running investigations return to the queue. Execution starts
+On embedded startup or external worker recovery, interrupted running investigations return to the queue. Execution starts
 from a fresh copy of the original source/tests. This is **at-least-once execution**;
 it is not instruction-level checkpointing and may repeat provider calls after a crash.
 History and partial evidence remain visible. Provider billing is not exactly-once.
 
 Each operation opens a separate connection. Short write transactions use SQLite BEGIN IMMEDIATE or a PostgreSQL transaction advisory lock to serialize queue admission, claims and webhook deduplication.
-This version has one worker thread in one API process. Starting multiple API processes
-would make startup recovery interfere with live work, so it is unsupported.
+The default embedded mode supports one worker thread in one API process. Keep one API process for the in-memory OAuth sessions in both modes.
+
+With PostgreSQL and Redis configured, a dispatcher publishes pending IDs in a Redis sorted set scored by creation time. It wakes on submission and reconciles every four seconds. Workers use BZPOPMIN, acquire a per-job PostgreSQL session lock, then claim the matching queued row. Duplicate deliveries and cancelled jobs cannot start a new attempt. Recovery skips locked jobs. The worker uses the lock connection for all writes, so a disconnected attempt cannot write over a replacement. Each attempt has its own working directory. Heartbeats expire after 15 seconds and inform the dashboard only. They never authorize recovery.
 
 ## What counts as a repair
 
@@ -84,9 +85,7 @@ than adding more model calls without measured benefit.
 3. Run execution on dedicated ephemeral workers. Add vetted dependency images and separate
    controlled dependency acquisition from network-isolated code execution. Avoid putting a
    Docker socket in the public-facing API container.
-4. Replace startup recovery with renewable worker leases and heartbeats in Postgres.
-   Split the API and worker, add bounded concurrency/backpressure, and protect external
-   side effects with idempotency keys. Budget retries and model token usage.
+4. Add per-owner scheduling limits and protect external side effects with idempotency keys. Budget retries and model token usage.
 5. Add a representative evaluation corpus with held-out tests and baseline comparisons.
    Measure correctness, cost per verified fix, false-success rate, p95 queue delay, crash
    recovery, and cancellation latency. Distinguish real model traffic from mocked load tests.

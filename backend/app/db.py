@@ -2,6 +2,7 @@
 import json
 import sqlite3
 import uuid
+from threading import local
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,6 +29,7 @@ class PostgresSession:
 class Store:
     def __init__(self, path: Path, database_url: str = ''):
         self.database_url = database_url
+        self._worker = local()
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
         event_key = 'BIGSERIAL PRIMARY KEY' if database_url else 'INTEGER PRIMARY KEY AUTOINCREMENT'
@@ -72,13 +74,42 @@ class Store:
             else:
                 db.executescript('PRAGMA journal_mode=WAL;' + schema)
 
+    def _postgres(self, autocommit=False):
+        import psycopg
+        from psycopg.rows import dict_row
+
+        return psycopg.connect(self.database_url, row_factory=dict_row, connect_timeout=5,
+                               autocommit=autocommit)
+
+    @contextmanager
+    def owned_job(self, identifier):
+        """A session lock spans the job, but each write commits independently.
+
+        All worker writes use this exact connection. If it dies, this attempt
+        loses the lock and cannot reconnect to overwrite its replacement.
+        """
+        with self._postgres(autocommit=True) as conn:
+            row = conn.execute("SELECT pg_try_advisory_lock(hashtextextended(%s, 42)) AS owned",
+                               (identifier,)).fetchone()
+            if not row['owned']:
+                yield None
+                return
+            self._worker.connection = conn
+            try:
+                yield self.claim(identifier)
+            finally:
+                del self._worker.connection
+        # Closing the connection releases its session advisory lock.
+
     @contextmanager
     def connect(self):
+        owned = getattr(self._worker, 'connection', None)
+        if owned is not None:
+            with owned.transaction():
+                yield PostgresSession(owned)
+            return
         if self.database_url:
-            import psycopg
-            from psycopg.rows import dict_row
-
-            with psycopg.connect(self.database_url, row_factory=dict_row, connect_timeout=5) as conn:
+            with self._postgres() as conn:
                 yield PostgresSession(conn)
             return
         db = sqlite3.connect(self.path, timeout=10)
@@ -201,10 +232,19 @@ class Store:
                        (identifier, now(), kind, title, str(detail)[:24000]))
             db.execute('UPDATE investigations SET updated_at=? WHERE id=?', (now(), identifier))
 
-    def claim(self):
+    def pending(self):
+        with self.connect() as db:
+            return {r['id']: datetime.fromisoformat(r['created_at']).timestamp()
+                    for r in db.execute("SELECT id, created_at FROM investigations WHERE status='queued'")}
+
+    def claim(self, identifier=None):
         with self.connect() as db:
             self.lock(db)
-            row = db.execute("SELECT * FROM investigations WHERE status='queued' ORDER BY created_at LIMIT 1").fetchone()
+            query = "SELECT * FROM investigations WHERE status='queued'"
+            if identifier is None:
+                row = db.execute(query + " ORDER BY created_at LIMIT 1").fetchone()
+            else:
+                row = db.execute(query + " AND id=?", (identifier,)).fetchone()
             if not row:
                 return None
             db.execute("UPDATE investigations SET status='running',phase='checkout',updated_at=? WHERE id=?", (now(), row['id']))
@@ -227,10 +267,22 @@ class Store:
 
     def recover(self):
         with self.connect() as db:
+            self.lock(db)
             rows = db.execute("SELECT id FROM investigations WHERE status='running'").fetchall()
-            db.execute("UPDATE investigations SET status='queued',phase='queued',updated_at=? WHERE status='running'", (now(),))
-        for row in rows:
-            self.event(row['id'], 'warning', 'Recovered after restart', 'Restarting investigation from the original immutable fixture; previous evidence remains in the trace.')
+            for row in rows:
+                identifier = row['id']
+                if self.database_url:
+                    # Never steal a live external worker's session lock.
+                    free = db.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(?, 42)) AS free",
+                                      (identifier,)).fetchone()['free']
+                    if not free:
+                        continue
+                changed = db.execute("""UPDATE investigations SET status='queued',phase='queued',updated_at=?
+                                        WHERE id=? AND status='running'""", (now(), identifier))
+                if changed.rowcount:
+                    db.execute('INSERT INTO events(investigation_id,created_at,kind,title,detail) VALUES(?,?,?,?,?)',
+                               (identifier, now(), 'warning', 'Recovered after restart',
+                                'Restarting from the original files. Previous evidence remains in the trace.'))
 
     def delivery(self, delivery_id):
         with self.connect() as db:

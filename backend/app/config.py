@@ -24,10 +24,16 @@ class Settings:
     origin: str = 'http://127.0.0.1:8000'
 
     database_url: str = ''
+    redis_url: str = ''
+    queue_name: str = 'traceci'
 
     def __post_init__(self):
         if self.database_url and not self.database_url.startswith(('postgresql://', 'postgres://')):
             raise ValueError('TRACE_DATABASE_URL must be a PostgreSQL URL.')
+        if self.redis_url and (not self.database_url or not self.redis_url.startswith(('redis://', 'rediss://'))):
+            raise ValueError('Set TRACE_DATABASE_URL and a valid TRACE_REDIS_URL together for external workers.')
+        if not self.queue_name or not self.queue_name.replace('-', '').replace('_', '').isalnum():
+            raise ValueError('Use letters, digits, underscores or hyphens in TRACE_QUEUE_NAME.')
 
     @classmethod
     def from_env(cls):
@@ -42,6 +48,8 @@ class Settings:
             raise ValueError('TRACE_PROVIDER must be deepseek, openai or anthropic.')
         prefix = provider.upper()
         return cls(
+            redis_url=os.getenv('TRACE_REDIS_URL', '').strip(),
+            queue_name=os.getenv('TRACE_QUEUE_NAME', 'traceci').strip(),
             database_url=os.getenv('TRACE_DATABASE_URL', '').strip(),
             data_dir=Path(os.environ.get('CI_DATA_DIR', str(ROOT / 'data'))).resolve(),
             repair_repos=tuple(name.strip().lower() for name in os.getenv('TRACE_REPAIR_REPOS', '').split(',') if name.strip()),
