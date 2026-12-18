@@ -1,0 +1,165 @@
+"""SQLite-backed queue. Each operation owns its connection; claims are atomic."""
+import json
+import sqlite3
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+TERMINAL = {'succeeded', 'failed', 'cancelled'}
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+class Store:
+    def __init__(self, path: Path):
+        self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with self.connect() as db:
+            db.executescript('''
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE IF NOT EXISTS investigations (
+                    id TEXT PRIMARY KEY, scenario TEXT NOT NULL, mode TEXT NOT NULL,
+                    status TEXT NOT NULL, phase TEXT NOT NULL, repository TEXT NOT NULL,
+                    commit_sha TEXT NOT NULL, branch TEXT NOT NULL, title TEXT NOT NULL,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                    diagnosis TEXT NOT NULL DEFAULT '', patch TEXT NOT NULL DEFAULT '',
+                    tests_before TEXT NOT NULL DEFAULT '', tests_after TEXT NOT NULL DEFAULT '',
+                    duration_seconds REAL NOT NULL DEFAULT 0, tool_calls INTEGER NOT NULL DEFAULT 0,
+                    cancel_requested INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT 'manual'
+                );
+                CREATE INDEX IF NOT EXISTS queue_status ON investigations(status, created_at);
+                CREATE TABLE IF NOT EXISTS events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, investigation_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL,
+                    FOREIGN KEY(investigation_id) REFERENCES investigations(id)
+                );
+                CREATE TABLE IF NOT EXISTS deliveries (
+                    delivery_id TEXT PRIMARY KEY, received_at TEXT NOT NULL, investigation_id TEXT,
+                    outcome TEXT NOT NULL
+                );
+            ''')
+
+    @contextmanager
+    def connect(self):
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        try:
+            yield db
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def _serialize(self, row):
+        result = dict(row)
+        result['metrics'] = {'duration_seconds': result.pop('duration_seconds'), 'tool_calls': result.pop('tool_calls')}
+        result.pop('cancel_requested', None)
+        return result
+
+    def create(self, scenario, mode, repository, commit_sha, branch, title, source='manual', status='queued', diagnosis=''):
+        identifier, timestamp = uuid.uuid4().hex[:12], now()
+        with self.connect() as db:
+            db.execute('''INSERT INTO investigations
+                (id,scenario,mode,status,phase,repository,commit_sha,branch,title,created_at,updated_at,source,diagnosis)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                (identifier, scenario, mode, status, 'queued' if status == 'queued' else 'blocked', repository, commit_sha,
+                 branch, title, timestamp, timestamp, source, diagnosis))
+        return self.get(identifier)
+
+    def list(self):
+        with self.connect() as db:
+            return [self._serialize(row) for row in db.execute('SELECT * FROM investigations ORDER BY created_at DESC LIMIT 100')]
+
+    def get(self, identifier):
+        with self.connect() as db:
+            row = db.execute('SELECT * FROM investigations WHERE id=?', (identifier,)).fetchone()
+            if not row:
+                return None
+            result = self._serialize(row)
+            result['events'] = [dict(event) for event in db.execute(
+                'SELECT id,created_at,kind,title,detail FROM events WHERE investigation_id=? ORDER BY id', (identifier,))]
+            return result
+
+    def update(self, identifier, **values):
+        allowed = {'status','phase','diagnosis','patch','tests_before','tests_after','duration_seconds','tool_calls','cancel_requested'}
+        if not set(values) <= allowed:
+            raise ValueError('Invalid investigation fields')
+        with self.connect() as db:
+            names = list(values) + ['updated_at']
+            db.execute('UPDATE investigations SET ' + ','.join(f'{name}=?' for name in names) + ' WHERE id=?',
+                       [*values.values(), now(), identifier])
+
+    def event(self, identifier, kind, title, detail=''):
+        with self.connect() as db:
+            db.execute('INSERT INTO events(investigation_id,created_at,kind,title,detail) VALUES(?,?,?,?,?)',
+                       (identifier, now(), kind, title, str(detail)[:24000]))
+            db.execute('UPDATE investigations SET updated_at=? WHERE id=?', (now(), identifier))
+
+    def claim(self):
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute("SELECT * FROM investigations WHERE status='queued' ORDER BY created_at LIMIT 1").fetchone()
+            if not row:
+                return None
+            db.execute("UPDATE investigations SET status='running',phase='checkout',updated_at=? WHERE id=?", (now(), row['id']))
+            return self._serialize(row)
+
+    def cancel(self, identifier):
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT status FROM investigations WHERE id=?', (identifier,)).fetchone()
+            if not row or row['status'] in TERMINAL:
+                return False
+            db.execute("UPDATE investigations SET cancel_requested=1, status='cancelled', phase='cancelled',updated_at=? WHERE id=?", (now(), identifier))
+        self.event(identifier, 'warning', 'Investigation cancelled', 'Cancellation requested; any active test process will be stopped.')
+        return True
+
+    def cancelled(self, identifier):
+        with self.connect() as db:
+            row = db.execute('SELECT cancel_requested FROM investigations WHERE id=?', (identifier,)).fetchone()
+            return not row or bool(row[0])
+
+    def recover(self):
+        with self.connect() as db:
+            rows = db.execute("SELECT id FROM investigations WHERE status='running'").fetchall()
+            db.execute("UPDATE investigations SET status='queued',phase='queued',updated_at=? WHERE status='running'", (now(),))
+        for row in rows:
+            self.event(row['id'], 'warning', 'Recovered after restart', 'Restarting investigation from the original immutable fixture; previous evidence remains in the trace.')
+
+    def delivery(self, delivery_id):
+        with self.connect() as db:
+            row = db.execute('SELECT * FROM deliveries WHERE delivery_id=?', (delivery_id,)).fetchone()
+            return dict(row) if row else None
+
+    def record_webhook(self, delivery_id, metadata=None):
+        """Delivery dedupe and optional blocked record are one transaction."""
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            previous = db.execute('SELECT * FROM deliveries WHERE delivery_id=?', (delivery_id,)).fetchone()
+            if previous:
+                return dict(previous), True
+            identifier = None
+            if metadata:
+                identifier, timestamp = uuid.uuid4().hex[:12], now()
+                diagnosis = ('Webhook accepted and signature verified. External repository execution is disabled in this starter. '
+                             'No remote code was downloaded or executed. Use a bundled scenario to test the investigation workflow.')
+                db.execute('''INSERT INTO investigations
+                    (id,scenario,mode,status,phase,repository,commit_sha,branch,title,created_at,updated_at,source,diagnosis)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                    (identifier, 'external', 'demo', 'failed', 'blocked', metadata['repository'],metadata['commit_sha'],
+                     metadata['branch'], metadata['title'],timestamp,timestamp,'github',diagnosis))
+                db.execute('INSERT INTO events(investigation_id,created_at,kind,title,detail) VALUES(?,?,?,?,?)',
+                           (identifier,timestamp,'warning','External execution disabled',diagnosis))
+            outcome = 'recorded' if metadata else 'ignored'
+            db.execute('INSERT INTO deliveries VALUES(?,?,?,?)', (delivery_id,now(),identifier,outcome))
+            return {'delivery_id':delivery_id,'investigation_id':identifier,'outcome':outcome}, False
+
+    def finish(self, identifier, status, phase, diagnosis, duration_seconds):
+        with self.connect() as db:
+            result = db.execute('''UPDATE investigations SET status=?,phase=?,diagnosis=?,duration_seconds=?,updated_at=?
+                WHERE id=? AND status='running' AND cancel_requested=0''',
+                (status,phase,diagnosis,duration_seconds,now(),identifier))
+            return result.rowcount > 0
