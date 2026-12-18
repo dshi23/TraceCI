@@ -16,6 +16,7 @@ class Settings:
     job_timeout: float = 180.0
     max_tool_calls: int = 24
 
+    provider: str = 'anthropic'
     repair_repos: tuple[str, ...] = ()
     client_id: str = ''
     client_secret: str = ''
@@ -24,6 +25,14 @@ class Settings:
 
     @classmethod
     def from_env(cls):
+        provider = os.getenv('TRACE_PROVIDER','').lower().strip()
+        if not provider:
+            if os.getenv('OPENAI_API_KEY') and os.getenv('ANTHROPIC_API_KEY'):
+                raise ValueError('Select TRACE_PROVIDER=openai or anthropic when both keys are set.')
+            provider = 'anthropic' if os.getenv('ANTHROPIC_API_KEY') else 'openai'
+        if provider not in ('anthropic', 'openai'):
+            raise ValueError('TRACE_PROVIDER must be openai or anthropic.')
+        prefix = provider.upper()
         return cls(
             data_dir=Path(os.environ.get('CI_DATA_DIR', str(ROOT / 'data'))).resolve(),
             repair_repos=tuple(name.strip().lower() for name in os.getenv('TRACE_REPAIR_REPOS', '').split(',') if name.strip()),
@@ -31,8 +40,9 @@ class Settings:
             client_secret=os.getenv('GITHUB_CLIENT_SECRET', '').strip(),
             owner_id=os.getenv('GITHUB_OWNER_ID', '').strip(),
             origin=os.getenv('TRACE_ORIGIN', 'http://127.0.0.1:8000').rstrip('/'),
-            api_key=os.environ.get('ANTHROPIC_API_KEY', ''),
-            model=os.environ.get('ANTHROPIC_MODEL', ''),
+            provider=provider,
+            api_key=os.getenv(prefix+'_API_KEY', '').strip(),
+            model=os.getenv(prefix+'_MODEL', '').strip() or ('gpt-5.4-mini' if provider=='openai' else ''),
             webhook_secret=os.environ.get('GITHUB_WEBHOOK_SECRET', ''),
             docker_image=os.environ.get('CI_DOCKER_IMAGE', 'python:3.12-slim'),
             step_delay=float(os.environ.get('CI_STEP_DELAY', '0.4')),

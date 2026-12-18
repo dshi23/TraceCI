@@ -105,7 +105,7 @@ def create_app(settings: Settings | None = None):
 
     def enqueue(scenario_id,mode):
         if mode=='model' and not model_health():
-            raise HTTPException(409,'Model mode requires ANTHROPIC_API_KEY, ANTHROPIC_MODEL, and a running Docker daemon with the configured image already pulled.')
+            raise HTTPException(409,'Model mode requires an API key, a model, and a running Docker daemon with the configured image already pulled.')
         scenario=SCENARIOS[scenario_id]
         item=store.create(scenario_id,mode,'traceci-demo/commerce-api',scenario.commit_sha,scenario.branch,scenario.name)
         store.event(item['id'],'info','Investigation queued',
@@ -117,7 +117,7 @@ def create_app(settings: Settings | None = None):
     def health():
         configured=model_health()
         return {'status':'ok','worker_alive':bool(worker.thread and worker.thread.is_alive()),'execution_mode':'trusted-fixtures','model_configured':configured,
-                'model_name':settings.model or None,'docker_available':cached_docker['available'],
+                'provider':settings.provider,'model_name':settings.model or None,'docker_available':cached_docker['available'],
                 'docker_reason':cached_docker['reason'],'webhook_configured':bool(settings.webhook_secret),
                 'external_execution_enabled':bool(settings.repair_repos),
                 'repair_repos':settings.repair_repos}
@@ -133,6 +133,7 @@ def create_app(settings: Settings | None = None):
         if not model_health():
             raise HTTPException(409, 'Model credentials and a prepared Docker runner are required.')
         data = snapshot(request, **body.model_dump(exclude={'consent'}))
+        data['provider'] = settings.provider
         run = data['run']
         item = store.create(str(run['id']), 'model', body.repo, run['sha'], run['branch'],
                             run['title'], source='github', snapshot=data)
