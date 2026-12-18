@@ -1,3 +1,4 @@
+import { Evaluations } from './Evaluations';
 import { GitHub } from './GitHub';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -5,10 +6,10 @@ import { Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Che
 import { api } from './api';
 import type { Health, Investigation, Mode, RunEvent, Scenario, Status } from './api';
 
-type Page = 'github' | 'overview' | 'investigations' | 'guide' | 'settings';
+type Page = 'eval' | 'github' | 'overview' | 'investigations' | 'guide' | 'settings';
 type Tab = 'activity' | 'patch' | 'tests';
 const names: Record<Status, string> = { queued: 'Queued', running: 'Investigating', succeeded: 'Verified', failed: 'Needs attention', cancelled: 'Cancelled' };
-const modeLabel = (run: Investigation) => run.phase === 'blocked' ? 'GitHub event' : run.source === 'github' ? 'GitHub repair' : run.mode === 'model' ? 'Model agent' : 'Offline demo';
+const modeLabel = (run: Investigation) => run.source === 'evaluation' ? (run.mode === 'model' ? 'AI eval' : 'Baseline eval') : run.phase === 'blocked' ? 'GitHub event' : run.source === 'github' ? 'GitHub repair' : run.mode === 'model' ? 'Model agent' : 'Offline demo';
 const active = (run: Investigation) => run.status === 'queued' || run.status === 'running';
 const date = (value: string) => new Date(value).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 function elapsed(run?: Investigation) {
@@ -108,6 +109,7 @@ export default function App({ login }: { login: string | null }) {
         <Nav active={page === 'overview'} icon={<LayoutDashboard size={18} />} onClick={() => setPage('overview')}>Overview</Nav>
         <Nav active={page === 'investigations'} icon={<Workflow size={18} />} onClick={() => setPage('investigations')}>Investigations <span className="nav-count">{runs.length}</span></Nav>
         <Nav active={page === 'github'} icon={<FolderGit2 size={18} />} onClick={() => {setIncoming(null); setPage('github');}}>GitHub</Nav>
+        <Nav active={page === 'eval'} icon={<FlaskConical size={18} />} onClick={() => setPage('eval')}>Evaluations</Nav>
         <Nav active={page === 'guide'} icon={<BookOpen size={18} />} onClick={() => setPage('guide')}>How it works</Nav>
         <Nav active={page === 'settings'} icon={<Settings2 size={18} />} onClick={() => setPage('settings')}>Configuration</Nav>
       </nav>
@@ -116,7 +118,7 @@ export default function App({ login }: { login: string | null }) {
     </aside>
 
     <div className="main-shell">
-      <header className="topbar"><div className="breadcrumb"><span>Workspace</span><ChevronRight size={13} /><strong>{({ github: 'GitHub', overview: 'Overview', investigations: 'Investigations', guide: 'How it works', settings: 'Configuration' })[page]}</strong></div><div className="topbar-right"><span className="local-chip"><span />LOCAL ENVIRONMENT</span>{login ? <button className="session-exit" onClick={async () => {
+      <header className="topbar"><div className="breadcrumb"><span>Workspace</span><ChevronRight size={13} /><strong>{({ eval: 'Evaluations', github: 'GitHub', overview: 'Overview', investigations: 'Investigations', guide: 'How it works', settings: 'Configuration' })[page]}</strong></div><div className="topbar-right"><span className="local-chip"><span />LOCAL ENVIRONMENT</span>{login ? <button className="session-exit" onClick={async () => {
         try { await api('/auth/logout', { method: 'POST' }); location.replace('/'); }
         catch { setToast('Could not sign out. Try again.'); }
       }}>@{login} · Sign out</button> : <span className="user-avatar">DE</span>}</div></header>
@@ -141,7 +143,7 @@ export default function App({ login }: { login: string | null }) {
                   {tab === 'patch' && (detail.patch ? <><div className="patch-toolbar"><span><FileCode2 size={14} />Proposed changes</span><div><button className="text-button" onClick={() => void copy(detail.patch!)}><Copy size={13} />Copy</button><a className="text-button" href={`/api/investigations/${detail.id}/patch`} download><Download size={13} />Download</a></div></div><pre className="diff-view">{detail.patch.split('\n').map((line, i) => <div key={i} className={line.startsWith('+++') || line.startsWith('---') ? 'diff-file' : line.startsWith('+') ? 'diff-added' : line.startsWith('-') ? 'diff-removed' : line.startsWith('@@') ? 'diff-hunk' : ''}><span className="line-number">{i + 1}</span><span>{line || ' '}</span></div>)}</pre><p className="patch-note"><ShieldCheck size={13} />This patch is a proposal. Download and review it before applying to your repository.</p></> : <TabEmpty icon={<FileCode2 size={27} />} title="No patch yet" text={active(detail) ? 'The worker is still investigating. A patch will appear here if a repair is found.' : 'This investigation has no proposed patch. Check the activity log for details.'} />)}
                   {tab === 'tests' && <div className="test-panels"><TestOutput title="Before patch" text={detail.tests_before} kind="before" /><TestOutput title="After patch" text={detail.tests_after} kind="after" /></div>}
                 </div>
-                <div className="detail-footer"><span><ShieldCheck size={13} />{detail.phase === 'blocked' ? 'GitHub event · Pending review' : detail.mode === 'demo' ? 'Trusted local fixture · Deterministic demo repair' : 'Model-generated repair · Review required'}</span>{active(detail) ? <button className="button small secondary" disabled={busy} onClick={() => void action('cancel')}><Square size={12} />Cancel run</button> : detail.source === 'github' ? <button className="button small secondary" onClick={() => {setIncoming(detail);setPage('github');}}><FolderGit2 size={12} />Inspect on GitHub tab</button> : <button className="button small secondary" disabled={busy} onClick={() => void action('retry')}><RefreshCw size={12} />Run again</button>}</div>
+                <div className="detail-footer"><span><ShieldCheck size={13} />{detail.phase === 'blocked' ? 'GitHub event · Pending review' : detail.mode === 'demo' ? 'Trusted local fixture · Deterministic demo repair' : 'Model-generated repair · Review required'}</span>{active(detail) ? <button className="button small secondary" disabled={busy} onClick={() => void action('cancel')}><Square size={12} />Cancel run</button> : detail.source === 'evaluation' ? <button className="button small secondary" onClick={() => setPage('eval')}>Evaluations</button> : detail.source === 'github' ? <button className="button small secondary" onClick={() => {setIncoming(detail);setPage('github');}}><FolderGit2 size={12} />Inspect on GitHub tab</button> : <button className="button small secondary" disabled={busy} onClick={() => void action('retry')}><RefreshCw size={12} />Run again</button>}</div>
               </> : <div className="empty-state compact"><LoaderCircle size={25} className="spin" /><p>Loading investigation…</p></div>}</div>
             </div>}
           </section>
@@ -150,6 +152,9 @@ export default function App({ login }: { login: string | null }) {
         {page === 'github' && <GitHub incoming={incoming} health={health} onStart={item => {
           setSelectedId(item.id); setDetail(item); setPage('investigations'); setTab('activity');
           setFilter('all'); setQuery(''); void refresh();
+        }} />}
+        {page === 'eval' && <Evaluations health={health} onInspect={id => {
+          setSelectedId(id); setPage('investigations'); setTab('tests'); setQuery(''); setFilter('all'); void refresh();
         }} />}
         {page === 'guide' && <Guide onStart={() => setModal(true)} disabled={!health} />}
         {page === 'settings' && <Configuration health={health} />}
