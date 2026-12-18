@@ -8,6 +8,7 @@ import time
 import httpx
 from .db import Store
 from .config import Settings
+from .evaluation import HOLDOUT
 from .execution import Cancelled, BudgetExceeded, run_tests
 from .scenarios import SCENARIOS, Scenario
 from .sandbox import docker_available
@@ -87,6 +88,11 @@ class Worker:
                              timeout=self.settings.test_timeout, check_cancel=check)
 
         try:
+            if item['source'] == 'evaluation':
+                with self.store.connect() as db:
+                    trial = db.execute('SELECT model FROM trials WHERE investigation_id=?', (identifier,)).fetchone()
+                if not trial or (item['mode'] == 'model' and trial['model'] != self.settings.model):
+                    raise ValueError('Evaluation configuration changed. Start a fresh batch.')
             if item['source'] == 'github':
                 data = self.store.snapshot(identifier)
                 if (item['mode'] != 'model' or item['repository'].lower() not in self.settings.repair_repos
@@ -142,6 +148,17 @@ class Worker:
             # Presence of a unittest summary prevents an empty/terminated test run from being a "pass".
             if after_code != 0 or '\nOK\n' not in after or 'Ran ' not in after:
                 raise ValueError('Candidate patch did not pass the immutable regression suite. See test output.')
+            if item['source'] == 'evaluation':
+                event('tool', 'Original tests passed', 'Running previously hidden edge cases.', 'holdout')
+                extra = workdir/'test_holdout.py'
+                extra.write_text(HOLDOUT[scenario.id])
+                extra.chmod(0o644)
+                rc, report = test()
+                passed = rc == 0 and '\nOK\n' in report and 'test_holdout.Holdout' in report
+                self.store.update(identifier, tests_after=report)
+                self.store.holdout(identifier, passed)
+                if not passed:
+                    raise ValueError('Original tests passed, but held-out verification failed. Review test output.')
             check()
             if self.store.finish(identifier,'succeeded','complete',diagnosis,round(time.monotonic()-started,3)):
                 self.store.event(identifier,'success','Verified patch ready for review',after + '\nThe existing tests pass. Review business behavior before applying this patch. No pull request was created.')
@@ -181,6 +198,8 @@ class Worker:
                     if response.status_code!=200:
                         raise ValueError(f'Model provider returned HTTP {response.status_code}; check configured model and credentials.')
                     body = response.json()
+                    if item_usage := body.get('usage'):
+                        self.store.add_usage(identifier, item_usage)
                     blocks = body['content']
                     if not isinstance(blocks,list):
                         raise ValueError('Invalid model response content.')

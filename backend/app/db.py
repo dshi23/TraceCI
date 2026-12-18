@@ -38,6 +38,12 @@ class Store:
                     created_at TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL,
                     FOREIGN KEY(investigation_id) REFERENCES investigations(id)
                 );
+                CREATE TABLE IF NOT EXISTS trials (
+                    investigation_id TEXT PRIMARY KEY REFERENCES investigations(id),
+                    batch TEXT NOT NULL, model TEXT NOT NULL, heldout INTEGER,
+                    input_tokens INTEGER, output_tokens INTEGER
+                );
+                CREATE INDEX IF NOT EXISTS trial_batch ON trials(batch);
                 CREATE TABLE IF NOT EXISTS snapshots (
                     investigation_id TEXT PRIMARY KEY REFERENCES investigations(id), payload TEXT NOT NULL
                 );
@@ -66,24 +72,67 @@ class Store:
         result.pop('cancel_requested', None)
         return result
 
-    def create(self, scenario, mode, repository, commit_sha, branch, title, source='manual', status='queued', diagnosis='', snapshot=None):
+    @staticmethod
+    def reserve(db, size):
+        db.execute('BEGIN IMMEDIATE')
+        count = db.execute(
+            "SELECT COUNT(*) FROM investigations WHERE status IN ('queued','running')"
+        ).fetchone()[0]
+        if count + size > 30:
+            raise QueueFull
+
+    @staticmethod
+    def insert(db, scenario, mode, repository, commit_sha, branch, title, source, status, diagnosis):
         identifier, timestamp = uuid.uuid4().hex[:12], now()
+        db.execute("""INSERT INTO investigations
+            (id,scenario,mode,status,phase,repository,commit_sha,branch,title,created_at,updated_at,source,diagnosis)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (identifier, scenario, mode, status, 'queued' if status == 'queued' else 'blocked', repository,
+             commit_sha, branch, title, timestamp, timestamp, source, diagnosis))
+        return identifier
+
+    def create(self, scenario, mode, repository, commit_sha, branch, title, source='manual', status='queued', diagnosis='', snapshot=None):
         with self.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
-            if status == 'queued':
-                count = db.execute(
-                    "SELECT COUNT(*) FROM investigations WHERE status IN ('queued','running')"
-                ).fetchone()[0]
-                if count >= 30:
-                    raise QueueFull
-            db.execute('''INSERT INTO investigations
-                (id,scenario,mode,status,phase,repository,commit_sha,branch,title,created_at,updated_at,source,diagnosis)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-                (identifier, scenario, mode, status, 'queued' if status == 'queued' else 'blocked', repository, commit_sha,
-                 branch, title, timestamp, timestamp, source, diagnosis))
+            self.reserve(db, 1 if status == 'queued' else 0)
+            identifier = self.insert(db, scenario, mode, repository, commit_sha, branch, title, source, status, diagnosis)
             if snapshot is not None:
                 db.execute('INSERT INTO snapshots VALUES (?, ?)', (identifier, json.dumps(snapshot)))
         return self.get(identifier)
+
+    def start_batch(self, cases, mode, model):
+        batch = uuid.uuid4().hex[:12]
+        with self.connect() as db:
+            self.reserve(db, len(cases))
+            for case in cases:
+                job = self.insert(db, case.id, mode, 'traceci-demo/commerce-api', case.commit_sha,
+                                  case.branch, case.name, 'evaluation', 'queued', '')
+                db.execute('INSERT INTO trials (investigation_id,batch,model) VALUES (?,?,?)',
+                           (job, batch, model))
+        return batch
+
+    def add_usage(self, identifier, usage):
+        if not all(isinstance(usage.get(key), int) for key in ('input_tokens', 'output_tokens')):
+            return
+        with self.connect() as db:
+            db.execute("""UPDATE trials SET input_tokens=COALESCE(input_tokens,0)+?,
+                          output_tokens=COALESCE(output_tokens,0)+? WHERE investigation_id=?""",
+                       (usage['input_tokens'], usage['output_tokens'], identifier))
+
+    def holdout(self, identifier, passed):
+        with self.connect() as db:
+            db.execute('UPDATE trials SET heldout=? WHERE investigation_id=?', (int(passed), identifier))
+
+    def trials(self, batch):
+        with self.connect() as db:
+            return db.execute("""SELECT t.*, i.mode, i.scenario, i.status, i.created_at, i.tool_calls,
+                                   i.duration_seconds, i.commit_sha
+                                   FROM trials t JOIN investigations i ON i.id=t.investigation_id
+                                   WHERE batch=? ORDER BY i.created_at""", (batch,)).fetchall()
+
+    def batches(self):
+        with self.connect() as db:
+            return [r[0] for r in db.execute(
+                'SELECT batch FROM trials GROUP BY batch ORDER BY MAX(rowid) DESC LIMIT 12')]
 
     def snapshot(self, identifier):
         with self.connect() as db:

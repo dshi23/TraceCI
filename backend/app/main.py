@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 from .auth import install_auth
 from .github import router as github_router, snapshot
+from .evaluation import score
 from .agent import Worker
 from .config import ROOT, Settings
 from .db import Store, TERMINAL, QueueFull
@@ -25,6 +26,12 @@ class CreateInvestigation(BaseModel):
     model_config = ConfigDict(extra='forbid')
     scenario: Literal['discount','shipping','pagination'] = 'discount'
     mode: Literal['demo','model'] = 'demo'
+
+
+class Evaluation(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    mode: Literal['model','demo']
+    confirm_cost: bool = False
 
 
 class Selection(BaseModel):
@@ -134,6 +141,26 @@ def create_app(settings: Settings | None = None):
         worker.wakeup.set()
         return store.get(item['id'])
 
+    @app.get('/api/evaluations/{batch}')
+    def evaluation(batch: str):
+        rows = store.trials(batch)
+        if not rows:
+            raise HTTPException(404, 'Unknown evaluation.')
+        return score(rows)
+
+    @app.get('/api/evaluations')
+    def evaluations():
+        return [evaluation(batch) for batch in store.batches()]
+
+    @app.post('/api/evaluations', status_code=201)
+    def start_evaluation(body: Evaluation):
+        if body.mode == 'model' and not (body.confirm_cost and model_health()):
+            raise HTTPException(409, 'Model evaluation requires cost confirmation, a model and Docker.')
+        batch = store.start_batch(SCENARIOS.values(), body.mode,
+                                  settings.model if body.mode == 'model' else 'deterministic')
+        worker.wakeup.set()
+        return evaluation(batch)
+
     @app.get('/api/scenarios')
     def scenarios():
         return [{'id':s.id,'name':s.name,'description':s.description,'repository':'traceci-demo/commerce-api',
@@ -164,7 +191,7 @@ def create_app(settings: Settings | None = None):
         if item['status'] not in TERMINAL:
             raise HTTPException(409,'Wait for the investigation to finish before retrying.')
         if item['source']!='manual':
-            raise HTTPException(409,'Open the GitHub tab and approve the selected files again.')
+            raise HTTPException(409,'Restart from the GitHub or Evaluations tab.')
         return enqueue(item['scenario'],item['mode'])
 
     @app.get('/api/investigations/{identifier}/patch')
