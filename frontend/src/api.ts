@@ -1,7 +1,11 @@
 export type Status = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 export type Mode = 'demo' | 'model';
 export interface RunEvent { id: string | number; created_at: string; kind: string; title: string; detail: string }
+export type Decision = 'approved' | 'rejected';
 export interface Investigation {
+  patch_sha256?: string;
+  review_status?: 'pending' | Decision;
+  review?: { decision: Decision; reviewer: string; reviewed_at: string; comment: string; sha256: string } | null;
   id: string;
   status: Status;
   phase: string;

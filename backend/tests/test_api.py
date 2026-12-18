@@ -42,6 +42,10 @@ def test_real_demo_reproduces_failure_and_verifies_patch(client,scenario):
     assert item['patch'].startswith('--- a/'+SCENARIOS[scenario].filename)
     assert item['metrics']['tool_calls']>=5
     assert any('offline' in event['detail'].lower() for event in item['events'])
+    assert client.get(f"/api/investigations/{item['id']}/patch").status_code == 409
+    approval = client.post(f"/api/investigations/{item['id']}/review", json={
+        'decision': 'approved', 'sha256': hashlib.sha256(item['patch'].encode()).hexdigest()})
+    assert approval.json()['review_status'] == 'approved'
     patch=client.get(f"/api/investigations/{item['id']}/patch")
     assert patch.status_code==200
     assert patch.text==item['patch']

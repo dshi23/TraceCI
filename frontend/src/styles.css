@@ -61,3 +61,26 @@
 .diff-view .diff-added{color:#185229}.diff-view .diff-removed{color:#8c342c}.diff-view .diff-hunk{color:#40633c}
 .line-number{font-size:10px;color:#64725c}.detail-footer{flex-wrap:wrap}.p0-detail h3{margin:0;font-size:14px}
 @media(max-width:520px){.detail-tabs{gap:13px;flex-wrap:wrap}.detail-tabs>button{font-size:10px}.text-button{font-size:10px}.run-bottom>span:last-child{font-size:10px}.eval-heading{flex-wrap:wrap}}
+
+/* Human review follows the diff and stays separate from test status. */
+.review-panel{margin-top:18px;padding:18px;border:1px solid #dce6d6;border-radius:10px;background:#f8faf6;color:#304934}
+.review-heading,.review-heading h4,.review-actions,.review-panel label{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.review-heading,.review-panel label{justify-content:space-between}
+.review-heading h4{margin:0;font-size:14px;letter-spacing:-.2px}
+.review-heading code,.review-panel label span{font-size:11px;color:#62725b;font-weight:400}
+.review-panel p,.review-panel blockquote{font-size:12px;line-height:1.6;margin:9px 0 0;color:#526454;overflow-wrap:anywhere}
+.review-panel blockquote{border-left:2px solid #b3c5a9;padding-left:12px;white-space:pre-wrap;color:#263c29}
+.review-panel label{margin:16px 0 6px;font-size:12px;font-weight:600}
+.review-panel textarea{display:block;resize:vertical;width:100%;font:inherit;font-size:13px;line-height:1.55;border-radius:6px;border:1px solid #ced9c7;background:#fff;padding:9px 11px;color:inherit}
+.review-panel textarea:focus{outline:2px solid #699356;outline-offset:1px}
+.review-panel.rejected{background:#fff8f4;border-color:#f1d6ca}
+.review-panel.rejected h4,.review-panel [role="alert"],.review-actions .button.secondary{color:#953c2c}
+.review-panel.approved{background:#f0f7ec}
+.review-actions{justify-content:flex-end;margin-top:12px}
+.review-actions .button{font-size:12px;min-height:35px;padding:8px 13px}
+.run-identifiers{flex-wrap:wrap}
+.run-identifiers .review-mark{margin-left:auto;font-size:10px;font-weight:600;color:#426939}
+.run-identifiers .review-mark.pending{color:#876021}
+.run-identifiers .review-mark.rejected{color:#9b3a2c}
+.patch-toolbar{flex-wrap:wrap}
+@media(max-width:520px){.review-panel{padding:13px}.review-actions .button{flex:1;padding:7px 9px;white-space:nowrap}.review-heading{align-items:flex-start;flex-direction:column}.run-identifiers .review-mark{font-size:10px}}

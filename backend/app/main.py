@@ -12,14 +12,14 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from .auth import install_auth
 from .stream import router as stream_router
 from .github import router as github_router, snapshot
 from .evaluation import score
 from .agent import Worker
 from .config import ROOT, Settings
-from .db import Store, TERMINAL, QueueFull
+from .db import Store, TERMINAL, QueueFull, ReviewConflict
 from .sandbox import docker_available
 from .scenarios import SCENARIOS
 
@@ -27,6 +27,13 @@ class CreateInvestigation(BaseModel):
     model_config = ConfigDict(extra='forbid')
     scenario: Literal['discount','shipping','pagination'] = 'discount'
     mode: Literal['demo','model'] = 'demo'
+
+
+class PatchReview(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    decision: Literal['approved', 'rejected']
+    sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
+    comment: str = Field(default='', max_length=1000)
 
 
 class Evaluation(BaseModel):
@@ -205,11 +212,30 @@ def create_app(settings: Settings | None = None):
             raise HTTPException(409,'Restart from the GitHub or Evaluations tab.')
         return enqueue(item['scenario'],item['mode'])
 
+    @app.post('/api/investigations/{identifier}/review')
+    def review(identifier: str, body: PatchReview, request: Request):
+        if body.decision == 'rejected' and not body.comment:
+            raise HTTPException(422, 'Explain why you are rejecting the patch.')
+        if '\x00' in body.comment:
+            raise HTTPException(422, 'Invalid character in review comment.')
+        user = request.state.user
+        try:
+            store.review(identifier, body.sha256, body.decision, body.comment,
+                         user['login'] if user else 'Local owner')
+        except KeyError:
+            raise HTTPException(404, 'Investigation not found.')
+        except ReviewConflict as conflict:
+            raise HTTPException(409, str(conflict))
+        return get_item(identifier)
+
     @app.get('/api/investigations/{identifier}/patch')
     def patch(identifier:str):
         item=get_item(identifier)
         if not item['patch']:
             raise HTTPException(404,'No candidate patch is available.')
+        if (item.get('review_status') != 'approved'
+                or item['review']['sha256'] != item['patch_sha256']):
+            raise HTTPException(409, 'Approve this verified patch before downloading it.')
         return PlainTextResponse(item['patch'],headers={'Content-Disposition':f'attachment; filename="traceci-{identifier}.patch"'})
 
     @app.post('/api/webhooks/github')

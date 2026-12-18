@@ -17,17 +17,24 @@ When OAuth is enabled, all other API paths require the session cookie except the
 
 | Method and path | Behavior |
 | --- | --- |
-| GET /api/health | Worker status, model and Docker readiness, webhook and repository settings |
+| GET /api/health | Database, queue, worker heartbeat, model and Docker readiness, webhook and repository settings |
 | GET /api/scenarios | Reviewed Python regression definitions without known fixes |
 | POST /api/investigations | Queue a manual task, e.g. `{"scenario":"discount","mode":"demo"}` |
-| GET /api/investigations | Latest 100 investigations |
+| GET /api/investigations | Latest 100 summaries with review status. Fetch details for patch and test output |
 | GET /api/investigations/{id} | Task details, chronological events, before/after output and metrics |
 | GET /api/investigations/{id}/events?after=0 | Stream incremental updates and log entries over SSE |
 | POST /api/investigations/{id}/cancel | Cancel queued or running work |
 | POST /api/investigations/{id}/retry | Create a distinct run for a completed manual task |
-| GET /api/investigations/{id}/patch | Download the candidate diff when available |
+| POST /api/investigations/{id}/review | Record a final decision on a verified candidate |
+| GET /api/investigations/{id}/patch | Download an approved, digest-matched patch |
 
 Manual scenarios are discount, shipping and pagination. Modes are demo and model. Jobs progress from queued to running and finish as succeeded, failed or cancelled. A blocked notification uses status failed and phase blocked. A candidate diff can exist before verification. Check status and tests before applying any patch. Capacity is 30 active tasks. A full queue returns HTTP 429.
+
+### Patch review
+
+A successful run with a patch exposes `patch_sha256`, `review_status` and `review` in its detail response. Submit `{"decision":"approved","sha256":"<patch_sha256>","comment":"Checked the boundary cases."}` or use `"rejected"` with a nonempty reason. Notes are limited to 1,000 characters. The server records the owner login or `Local owner`, a UTC timestamp and the exact patch digest.
+
+An identical submission returns the recorded result. A conflicting decision, stale digest or unverified run returns HTTP 409. Rejection does not change the original test outcome. The diff remains visible, but only the approved version is downloadable.
 
 ### Streaming
 

@@ -15,6 +15,9 @@ Embedded worker or Redis consumers / temporary workspace from bundled case or ap
          │
          ▼
 Stored diagnosis + diff + before/after logs + execution metrics
+         │
+         ▼
+Human review of a verified patch → approved download or documented rejection
 ```
 
 ## Data flow
@@ -51,6 +54,10 @@ and an independent final suite execution must return a successful unittest summa
 Evaluations additionally introduce held-out tests after the provider finishes editing. A failed holdout marks the job failed even when the visible suite passed. The worker stores test output and a unified diff. Tests cannot be edited using agent tools.
 A green existing suite is evidence of regression recovery; it does not establish complete
 business correctness or generalize to hidden requirements.
+
+## Review boundary
+
+Verification and review are separate. A verified diff starts pending. The server checks its SHA-256 digest, records one final decision per run and appends the audit event in the same transaction. Exact retries are idempotent. Concurrent conflicting submissions receive HTTP 409. Approval unlocks export of the matching bytes. The underlying diff is already visible to the reviewer. An approval never triggers a repository write.
 
 ## Boundaries
 

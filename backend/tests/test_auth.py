@@ -54,6 +54,17 @@ def test_login_and_owner_boundary(owner, tmp_path, monkeypatch):
         assert client.get(url).headers['location'] == '/?auth=expired'
         assert client.get('/api/auth/session').json() == dict(enabled=True, login='example')
         assert client.get('/api/investigations').status_code == 200
+        store = client.app.state.store
+        run = store.create('discount', 'demo', 'owner/test', 'sha', 'main', 'Reviewed',
+                           status='succeeded')
+        store.update(run['id'], patch='example patch')
+        path = '/api/investigations/' + run['id']
+        sha = client.get(path).json()['patch_sha256']
+        body = {'decision': 'approved', 'sha256': sha}
+        assert client.post(path + '/review', json=body).status_code == 403
+        reviewed = client.post(path + '/review', json=body, headers={'Origin': origin})
+        assert reviewed.json()['review']['reviewer'] == 'example'
+        assert 'test-oauth-token' not in reviewed.text
         assert client.post('/api/auth/logout', headers={'Origin':'https://other.example'}).status_code == 403
         assert client.post('/api/auth/logout', headers={'Origin':origin}).status_code == 200
         assert client.get('/api/investigations').status_code == 401

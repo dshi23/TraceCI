@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/dshi23/TraceCI/actions/workflows/ci.yml/badge.svg)](https://github.com/dshi23/TraceCI/actions/workflows/ci.yml)
 
-TraceCI is a local workspace for investigating GitHub Actions failures and reviewing small Python fixes. Compare the original failure with the final test output, inspect the diff and download a patch. A separate evaluation page checks whether a repair survives edge cases withheld from the agent.
+TraceCI is a local workspace for investigating GitHub Actions failures and reviewing small Python fixes. Follow execution over a live event stream, compare test output and decide whether to approve the patch for download. A separate evaluation page checks whether a repair survives edge cases withheld from the agent.
 
 ![Reviewing a discount regression in the offline baseline](docs/patch-review.png)
 
@@ -22,6 +22,14 @@ Visit [the dashboard](http://127.0.0.1:8000). Keep one API process running on lo
 - **No key or Docker** — Select **Run demo investigation** to reproduce an order-total failure. Review the patch and compare the failing and passing test logs. Demo mode uses a known replacement and executes real tests on the bundled files.
 - **Public GitHub inspection** — Open **GitHub**, enter `owner/repository`, then select a failed or timed-out workflow. The app shows the latest 30 completed runs, failed steps, a bounded log excerpt when available and eligible Python files at that commit. Anonymous GitHub API requests can be rate-limited or denied log access.
 - **Repair quality** — Select **Evaluations → Offline baseline → Run evaluation**. Open a result to inspect its tests or use **Report** to save JSON.
+
+## Review a patch
+
+1. Open **Investigations** and select **Awaiting review**. The **Verified** badge reports the test outcome independently of your review decision.
+2. Compare **Test output** with the code in **Patch**. Approve the diff to enable copying and downloading, or explain the problem in a note and select **Reject**.
+3. Check **Activity** for the reviewer, timestamp, note and SHA-256 digest. A decision is final for that investigation. Start another run for a fresh candidate.
+
+The diff stays visible for inspection in every state. Approval gates the download endpoint. It never applies the patch, pushes a branch or opens a pull request. With OAuth off, reviews are attributed to the local owner.
 
 ## Local persistence
 
@@ -93,7 +101,7 @@ To receive notifications, expose only `POST /api/webhooks/github` through an HTT
 1. Add a trusted public repository to `TRACE_REPAIR_REPOS=owner/repository` and restart. Separate additional names with commas. The default list is empty.
 2. Select a failed workflow under **GitHub** or open a signed notification. Inspect the commit and failed steps.
 3. Select one self-contained Python module and one matching `test*.py` unittest file. Review both files before granting permission. Only approve commits you trust, including changes from contributors.
-4. Start the model repair. The worker reproduces the failure in Docker, lets the model edit only the module and independently verifies the resulting patch. Download the diff for review.
+4. Start the model repair. The worker reproduces the failure in Docker, lets the model edit only the module and independently verifies the resulting patch. Inspect the diff in **Patch** and record a decision.
 
 The worker stages two regular UTF-8 blobs up to 24 KB each side by side. Tests must import the module by basename. The module must pass the [function-only source policy](backend/app/source_policy.py). The patch retains the original module path. No dependency installation, arbitrary build scripts, private repositories, automatic pull requests or merges are supported. A passing result covers the selected tests only.
 

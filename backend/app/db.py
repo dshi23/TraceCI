@@ -1,4 +1,5 @@
 """SQLite and PostgreSQL stores with atomic queue admission and claims."""
+import hashlib
 import json
 import sqlite3
 import uuid
@@ -11,6 +12,14 @@ TERMINAL = {'succeeded', 'failed', 'cancelled'}
 
 class QueueFull(Exception):
     pass
+
+
+class ReviewConflict(Exception):
+    pass
+
+
+def digest(patch):
+    return hashlib.sha256(patch.encode('utf-8')).hexdigest()
 
 
 def now():
@@ -51,6 +60,12 @@ class Store:
                     FOREIGN KEY(investigation_id) REFERENCES investigations(id)
                 );
                 CREATE INDEX IF NOT EXISTS trace_order ON events(investigation_id, id);
+                CREATE TABLE IF NOT EXISTS patch_reviews (
+                    investigation_id TEXT PRIMARY KEY REFERENCES investigations(id),
+                    sha256 TEXT NOT NULL, reviewer TEXT NOT NULL, reviewed_at TEXT NOT NULL,
+                    decision TEXT NOT NULL CHECK (decision IN ('approved', 'rejected')),
+                    comment TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS trials (
                     investigation_id TEXT PRIMARY KEY REFERENCES investigations(id),
                     batch TEXT NOT NULL, model TEXT NOT NULL, heldout INTEGER,
@@ -205,7 +220,14 @@ class Store:
 
     def list(self):
         with self.connect() as db:
-            return [self._serialize(row) for row in db.execute('SELECT * FROM investigations ORDER BY created_at DESC LIMIT 100')]
+            return [self._serialize(row) for row in db.execute("""
+                SELECT i.id, i.scenario, i.mode, i.status, i.phase, i.repository, i.commit_sha,
+                       i.branch, i.title, i.created_at, i.updated_at, i.diagnosis, i.source,
+                       i.duration_seconds, i.tool_calls,
+                       CASE WHEN i.status='succeeded' AND i.patch<>'' THEN
+                           COALESCE(r.decision, 'pending') END AS review_status
+                FROM investigations i LEFT JOIN patch_reviews r ON i.id=r.investigation_id
+                ORDER BY i.created_at DESC LIMIT 100""")]
 
     def get(self, identifier, after=0, since=None):
         with self.connect() as db:
@@ -217,9 +239,36 @@ class Store:
             if not row:
                 return None
             result = self._serialize(row)
+            if row['status'] == 'succeeded' and row['patch']:
+                review = db.execute('SELECT * FROM patch_reviews WHERE investigation_id=?', (identifier,)).fetchone()
+                result['patch_sha256'] = digest(row['patch'])
+                result['review'] = dict(review) if review else None
+                result['review_status'] = review['decision'] if review else 'pending'
             result['events'] = [dict(event) for event in db.execute(
                 'SELECT id,created_at,kind,title,detail FROM events WHERE investigation_id=? AND id>? ORDER BY id', (identifier, after))]
             return result
+
+    def review(self, identifier, sha256, decision, comment, reviewer):
+        with self.connect() as db:
+            self.lock(db)
+            row = db.execute('SELECT patch, status FROM investigations WHERE id=?', (identifier,)).fetchone()
+            if not row:
+                raise KeyError(identifier)
+            if row['status'] != 'succeeded' or not row['patch']:
+                raise ReviewConflict('Only a verified patch can be reviewed.')
+            if sha256 != digest(row['patch']):
+                raise ReviewConflict('The patch changed. Reload before reviewing.')
+            previous = db.execute('SELECT * FROM patch_reviews WHERE investigation_id=?', (identifier,)).fetchone()
+            if previous:
+                if (previous['decision'], previous['comment'], previous['reviewer'], previous['sha256']) == (
+                        decision, comment, reviewer, sha256):
+                    return
+                raise ReviewConflict('This patch already has a final review. Start a new run to try again.')
+            db.execute("""INSERT INTO patch_reviews
+                          (investigation_id, sha256, reviewer, reviewed_at, decision, comment)
+                          VALUES (?, ?, ?, ?, ?, ?)""", (identifier, sha256, reviewer, now(), decision, comment))
+            self.append_event(db, identifier, 'success' if decision == 'approved' else 'warning',
+                              f'Patch {decision} by {reviewer}', f'SHA-256 {sha256}\n{comment}'.strip())
 
     def update(self, identifier, **values):
         allowed = {'status','phase','diagnosis','patch','tests_before','tests_after','duration_seconds','tool_calls','cancel_requested'}
