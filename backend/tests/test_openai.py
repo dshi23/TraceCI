@@ -1,5 +1,4 @@
 import json
-import os
 from types import SimpleNamespace
 import httpx
 import pytest
@@ -26,21 +25,13 @@ def test_key_selection(monkeypatch):
     assert Settings.from_env().api_key == 'other'
 
 
-def test_openai_tool_loop_with_holdout(tmp_path, monkeypatch):
+def test_openai_tool_loop_with_holdout(tmp_path, monkeypatch, configure_runner):
     case = SCENARIOS['shipping']
     store = Store(tmp_path/'evaluation.db')
     settings = Settings(data_dir=tmp_path, provider='openai', model='example', api_key='test-value', step_delay=0)
     batch = store.start_batch([case], 'model', settings.model)
     seen = []
-    if os.getenv('TRACE_TEST_DOCKER') != '1':
-        monkeypatch.setattr(agent, 'docker_available', lambda _: (True, 'ready'))
-
-        def runner(directory, **kwargs):
-            assert kwargs['docker_image']
-            if case.new not in (directory/case.filename).read_text():
-                return 1, 'FAILED (failures=1)'
-            return 0, 'test_holdout.Holdout\nRan 6 tests\nOK\n'
-        monkeypatch.setattr(agent, 'run_tests', runner)
+    configure_runner(case)
 
     def respond(req):
         assert str(req.url) == 'https://api.openai.com/v1/responses'

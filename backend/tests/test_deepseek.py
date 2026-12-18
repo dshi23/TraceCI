@@ -1,5 +1,4 @@
 import json
-import os
 
 import httpx
 import pytest
@@ -23,20 +22,12 @@ def test_deepseek_never_falls_back_to_another_providers_key(monkeypatch):
     assert Settings.from_env().api_key == 'fake-key'
 
 
-def test_deepseek_repair_and_holdout(tmp_path, monkeypatch):
+def test_deepseek_repair_and_holdout(tmp_path, monkeypatch, configure_runner):
     scenario = SCENARIOS['pagination']
     config = Settings(data_dir=tmp_path, provider='deepseek', api_key='example', model='deepseek-flash', step_delay=0)
     store = Store(tmp_path/'demo.db')
     batch = store.start_batch([scenario], 'model', config.model)
-    if os.getenv('TRACE_TEST_DOCKER') != '1':
-        monkeypatch.setattr(agent,'docker_available',lambda _: (True,'ready'))
-
-        def fake_runner(directory, **kwargs):
-            assert kwargs['docker_image']
-            if scenario.new not in (directory/scenario.filename).read_text():
-                return 1, 'FAILED (failures=1)'
-            return 0, 'test_holdout.Holdout\nRan 7 tests in 0.001s\nOK\n'
-        monkeypatch.setattr(agent,'run_tests',fake_runner)
+    configure_runner(scenario)
 
     def call(identifier, name, args):
         return {'type':'function', 'id':identifier,

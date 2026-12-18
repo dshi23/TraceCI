@@ -50,21 +50,12 @@ def test_holdout_detects_overfit_offline_patch(tmp_path, monkeypatch):
     assert result['visible_only'] == 1 and result['verified'] == 0
 
 
-def test_model_evaluation_uses_reported_usage_and_no_hidden_input(tmp_path, monkeypatch):
-    import os
+def test_model_evaluation_uses_reported_usage_and_no_hidden_input(tmp_path, monkeypatch, configure_runner):
     case = SCENARIOS['shipping']
     store = Store(tmp_path/'model.db')
     batch = store.start_batch([case], 'model', 'test-model')
     settings = Settings(data_dir=tmp_path, step_delay=0, api_key='scripted', model='test-model')
-    if os.getenv('TRACE_TEST_DOCKER') != '1':
-        monkeypatch.setattr(agent, 'docker_available', lambda _: (True, 'ready'))
-
-        def fake_runner(directory, **kwargs):
-            assert kwargs['docker_image']
-            if case.new not in (directory/case.filename).read_text():
-                return 1, 'FAILED (failures=1)'
-            return 0, 'test_holdout.Holdout\nRan 6 tests\nOK\n'
-        monkeypatch.setattr(agent, 'run_tests', fake_runner)
+    configure_runner(case)
 
     usage = {'input_tokens': 101, 'output_tokens': 21}
     requests = scripted_provider(monkeypatch, [
