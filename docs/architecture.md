@@ -8,7 +8,7 @@ FastAPI ───────────────► SQLite WAL
   │                       │ investigations, events, deliveries
   │ lifecycle             │ transactional claim
   ▼                       ▼
-Single background worker / immutable scenario workspace
+Single worker / temporary workspace from bundled case or approved Git blobs
   ├─ Offline: reviewed deterministic repair + real host unittest execution
   └─ Model: provider tool loop ──► constrained read/search/edit tools
                                  └─► restricted Docker test runner
@@ -16,6 +16,14 @@ Single background worker / immutable scenario workspace
          ▼
 Stored diagnosis + diff + before/after logs + execution metrics
 ```
+
+## Data flow
+
+GitHub OAuth is optional. A configured instance admits one numeric GitHub account ID. A browser-bound, ten-minute state and S256 PKCE verifier protect the callback. A random HttpOnly cookie points to an eight-hour in-memory session. The browser never receives the GitHub token. Access logs are disabled by the start script to avoid logging callback codes.
+
+The public repository browser reads the workflow attempt, failed steps, a bounded excerpt from the first failed job log and the Git tree. It strips common credential patterns from the excerpt. Treat logs as sensitive even after this filter. It does not send the remote log to the model. Instead, the model sees the local reproduction output. The client follows only a bounded log download from recognized storage domains and drops GitHub authorization on that request.
+
+A signed webhook creates a blocked record. Repair requires separate user approval, a trusted repository allowlist match and a fresh check of the GitHub run and SHA. Store the two selected files in the same transaction as their queue entry. Reconstruct the workspace from the saved snapshot after a restart.
 
 ## Job semantics
 
@@ -39,7 +47,7 @@ would make startup recovery interfere with live work, so it is unsupported.
 
 The original suite must fail with a recognizable unittest failure, source must change,
 and an independent final suite execution must return a successful unittest summary.
-The worker stores both outputs and a unified diff. Tests cannot be edited using agent tools.
+Evaluations additionally introduce held-out tests after the provider finishes editing. A failed holdout marks the job failed even when the visible suite passed. The worker stores test output and a unified diff. Tests cannot be edited using agent tools.
 A green existing suite is evidence of regression recovery; it does not establish complete
 business correctness or generalize to hidden requirements.
 
@@ -47,14 +55,14 @@ business correctness or generalize to hidden requirements.
 
 - Manual API input selects an allowlisted fixture, never an arbitrary filesystem path or shell command.
 - Offline repairs operate only on reviewed bundled programs and never include model output.
-- Model edits are confined to the fixture source. Test execution always requires Docker.
+- Model edits are confined to the selected module. Model and repository tests always require Docker.
 - Containers have a read-only fixture mount, no credentials/socket mount, no network,
   an unprivileged user, dropped capabilities, and resource limits.
 - Cancellation/timeouts kill the subprocess group and explicitly remove named containers.
 - Provider errors and failed tests remain failed investigations, never fabricated successful fixes.
 - Webhook verification uses the exact request bytes and constant-time HMAC comparison.
   Delivery ID deduplication and the resulting record are written in one transaction.
-- API is local and unauthenticated. No remote code is fetched or automatically executed.
+- Default local mode is unauthenticated. Enable owner login before using a non-local origin. A single workspace cannot isolate tenants. Never authorize unfamiliar code merely because it belongs to an allowlisted repository.
 
 ## Decisions
 
@@ -72,10 +80,9 @@ than adding more model calls without measured benefit.
 
 ## Path to production
 
-1. Authenticate users; enforce repository ownership, tenant isolation, per-user quotas,
+1. Extend owner login to enforce repository ownership, tenant isolation, per-user quotas,
    request size/rate limits, audit retention, and encrypted secret storage.
-2. Add a GitHub App with narrow permissions, immutable SHA checkout, bounded log/artifact
-   downloads, and repository allowlists. Reject untrusted redirects and archive traversal.
+2. Extend public read access to GitHub App installations with per-repository permissions and isolated multi-file workspaces.
 3. Run execution on dedicated ephemeral workers. Add vetted dependency images and separate
    controlled dependency acquisition from network-isolated code execution. Avoid putting a
    Docker socket in the public-facing API container.

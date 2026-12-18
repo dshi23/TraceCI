@@ -1,135 +1,102 @@
 # TraceCI
 
-A CI failure investigation workbench: reproduce a regression, inspect source,
-propose a patch, rerun immutable tests, and review the evidence in a live dashboard.
+[![CI](https://github.com/dshi23/TraceCI/actions/workflows/ci.yml/badge.svg)](https://github.com/dshi23/TraceCI/actions/workflows/ci.yml)
 
-**This is a runnable portfolio MVP, not a service for arbitrary production repositories.**
-The complete repair flow works on three bundled Python repositories. Offline mode
-uses transparent deterministic repairs; optional model mode uses an actual tool loop
-and Docker. GitHub webhook intake is implemented; remote checkout and pull-request
-creation are intentionally not advertised as working features.
+TraceCI is a local workspace for investigating GitHub Actions failures and reviewing small Python fixes. Compare the original failure with the final test output, inspect the diff and download a patch. A separate evaluation page checks whether a repair survives edge cases withheld from the agent.
+
+![Reviewing a discount regression in the offline baseline](docs/patch-review.png)
 
 ## Run locally
 
-Requirements: Python 3.12+ (including `venv`) and Node.js 22+ with npm.
+Use Python 3.12+, Node.js 22+ and npm on Linux or macOS. The first setup installs dependencies and builds the React dashboard.
 
 ```bash
+git clone https://github.com/dshi23/TraceCI.git
+cd TraceCI
 ./scripts/setup.sh
 ./scripts/start.sh
 ```
 
-Open [the dashboard](http://127.0.0.1:8000), click **Run demo**, and choose a regression.
-No API key or Docker installation is needed for demo mode. API documentation is at
-[/docs](http://127.0.0.1:8000/docs). The server binds to localhost.
+Visit [the dashboard](http://127.0.0.1:8000). Keep one API process running on loopback. Use `PORT=8001 ./scripts/start.sh` if needed. The worker stores local history in `data/`.
 
-The setup script creates `.venv`, installs backend dependencies, and builds the
-frontend. The start script serves the compiled frontend and API from one origin.
-Set `PORT=8001` to use a different local port. Stop with Ctrl+C; start again to
-verify that investigation history persists in `data/`.
+- **No key or Docker** — Select **Run demo investigation** to reproduce an order-total failure. Review the patch and compare the failing and passing test logs. Demo mode uses a known replacement and executes real tests on the bundled files.
+- **Public GitHub inspection** — Open **GitHub**, enter `owner/repository`, then select a failed or timed-out workflow. The app shows the latest 30 completed runs, failed steps, a bounded log excerpt when available and eligible Python files at that commit. Anonymous GitHub API requests can be rate-limited or denied log access.
+- **Repair quality** — Select **Evaluations → Offline baseline → Run evaluation**. Open a result to inspect its tests or use **Report** to save JSON.
 
-## What works
+## Enable a model
 
-- Responsive React/TypeScript dashboard with real API polling and investigation details.
-- SQLite WAL queue, transactional job claims, persisted events and results, cancellation,
-  retry as a new investigation, and recovery of interrupted work after restart.
-- Three reproducible regressions: dropped customer discount, free-shipping boundary,
-  and pagination off-by-one. Every run executes the actual failing and repaired tests.
-- Unified patch download and before/after test logs. Tests are immutable; fixtures
-  reset for every run. Generated patches require human review.
-- Optional Anthropic tool-using agent with constrained file tools and execution budgets.
-- Docker-only execution for model-authored source; no automatic host fallback or image pull.
-- HMAC-SHA256 GitHub webhook verification and durable delivery deduplication.
-- Backend regression tests, frontend type checking/build, CI workflow, and a live API
-  evaluation script that writes measured results.
-
-## Try the full flow
-
-1. Start a discount investigation in **Offline demo** mode.
-2. Watch the worker reproduce `10000 != 9000`, inspect `orders.py`, and prepare a patch.
-3. Inspect the execution trace and complete before/after test output.
-4. Download the unified diff. The dashboard reports success only after verification.
-5. Try shipping and pagination, cancel a running investigation, or retry a terminal one.
-
-The displayed fixture commit is a content identifier for the bundled source and tests,
-not a commit fetched from GitHub. No synthetic successful runs are seeded into the database.
-
-## Enable the actual model agent
-
-Copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` to a
-model available in your Anthropic account. Start Docker and prepare the sandbox image:
+Create a local configuration if you have not already done so.
 
 ```bash
+test -f .env || cp .env.example .env
+chmod 600 .env
 docker pull python:3.12-slim
-./scripts/start.sh
 ```
 
-The model selects tools to read/search files, inspect the diff, perform an exact source
-replacement, and run tests. It does not receive the known demo repair. Final verification
-is performed by the worker independently of the model's completion message.
+Set the selected provider in `.env` and restart the server. For example, use the following settings with your own key.
 
-The container has no network, a read-only workspace/root filesystem, no Linux
-capabilities, an unprivileged user, and CPU/memory/PID/time/output limits. The provider
-key stays in the API process and is never passed into the test container. Source/test
-content is sent to the model provider in model mode. Model requests may incur charges.
-Docker is a practical local boundary, not a hardened public multi-tenant sandbox.
+```dotenv
+TRACE_PROVIDER=deepseek
+DEEPSEEK_MODEL=deepseek-flash
+DEEPSEEK_API_KEY=
+```
 
-## GitHub integration status
+| Provider | Key variable | Model variable | Integration |
+| --- | --- | --- | --- |
+| deepseek | DEEPSEEK_API_KEY | DEEPSEEK_MODEL | [Chat Completions tools](https://api-docs.deepseek.com/guides/tool_calls/) |
+| openai | OPENAI_API_KEY | OPENAI_MODEL | [Responses function calling](https://developers.openai.com/api/docs/guides/function-calling/) |
+| anthropic | ANTHROPIC_API_KEY | ANTHROPIC_MODEL | Messages tools |
 
-Set `GITHUB_WEBHOOK_SECRET` and configure a GitHub webhook for `workflow_run` events
-at `/api/webhooks/github` through a deployment or tunnel you control. Deliveries must
-include `X-Hub-Signature-256`, `X-GitHub-Delivery`, and `X-GitHub-Event`.
+With an empty `TRACE_PROVIDER`, a single configured key selects its matching provider. If multiple keys are present, choose one explicitly. Docker must be running with the configured image already present. **Configuration** checks local readiness only. The first actual provider request checks model and account access.
 
-Signature-verified completed failed workflows appear as **blocked** investigations
-with their repository and commit metadata. Repeated delivery IDs do not create duplicate
-records. Successful/unrelated events are ignored. **External source checkout, GitHub log
-download, dependency installation, and PR creation are not implemented.** This explicit
-boundary keeps incoming webhooks from executing arbitrary code on your computer.
+Model jobs can incur charges. They send selected source, tests, tool results and test output to the configured provider. The worker uses up to 10 model turns and 24 tool calls per task. The dashboard never needs a provider key. Keep real credentials out of Git, screenshots and issue reports.
 
-## Development and checks
+## GitHub sign-in and notifications
 
-For hot reload, run the API in one terminal and Vite in another:
+OAuth is optional for a single local user. Create a [GitHub OAuth app](https://github.com/settings/developers) with the homepage and callback below. Use your own numeric account ID, obtainable with `gh api user --jq .id`.
+
+```dotenv
+TRACE_ORIGIN=http://127.0.0.1:8000
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+GITHUB_OWNER_ID=
+```
+
+Set the callback to `http://127.0.0.1:8000/api/auth/callback`. Use the same hostname and port for sign-in. Set all three GitHub fields together. The app checks the account ID before creating an eight-hour session. Sign-out and server restarts invalidate local sessions. See [GitHub OAuth authorization](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps).
+
+To receive notifications, expose only `POST /api/webhooks/github` through an HTTPS relay and configure a JSON webhook for **Workflow runs** with a matching `GITHUB_WEBHOOK_SECRET`. Failed and timed-out runs appear as **Blocked** until reviewed. Delivery IDs are deduplicated. A webhook alone can never authorize code execution or model charges.
+
+### Repair a public repository failure
+
+1. Add a trusted public repository to `TRACE_REPAIR_REPOS=owner/repository` and restart. Separate additional names with commas. The default list is empty.
+2. Select a failed workflow under **GitHub** or open a signed notification. Inspect the commit and failed steps.
+3. Select one self-contained Python module and one matching `test*.py` unittest file. Review both files before granting permission. Only approve commits you trust, including changes from contributors.
+4. Start the model repair. The worker reproduces the failure in Docker, lets the model edit only the module and independently verifies the resulting patch. Download the diff for review.
+
+The worker stages two regular UTF-8 blobs up to 24 KB each side by side. Tests must import the module by basename. The module must pass the [function-only source policy](backend/app/source_policy.py). The patch retains the original module path. No dependency installation, arbitrary build scripts, private repositories, automatic pull requests or merges are supported. A passing result covers the selected tests only.
+
+## Evaluation
+
+Each batch runs three regressions and introduces **27 withheld cases** only after the original suite passes. These include eight discount percentages, twelve shipping and pickup combinations, and seven pagination sizes. The small public suite measures behavior on these tasks. It cannot establish a general AI success rate.
+
+Use **Evaluations** for signed-in sessions. With OAuth disabled, the CLI can evaluate a running instance.
 
 ```bash
-.venv/bin/python -m uvicorn app.main:app --app-dir backend --reload --host 127.0.0.1 --port 8000
-cd frontend
-npm run dev
+python3 scripts/evaluate.py
+# Optional paid run, one batch of three tasks
+python3 scripts/evaluate.py --mode model --confirm-cost
 ```
 
-Vite proxies `/api` to port 8000. Run the project checks and a live three-scenario evaluation:
+Reports include completion status, verified repairs, holdout failures, per-task latency, tool counts and provider-reported token usage where available. P95 uses the nearest rank, which is the slowest observation in a three-task batch. An offline run tests the execution path, while a model run measures generated patches on the fixed suite. The CLI writes to `artifacts/` and exits nonzero if any task fails.
+
+## Development
 
 ```bash
 ./scripts/check.sh
-python3 scripts/evaluate.py
+# Optional real Docker runner with scripted provider responses
+TRACE_TEST_DOCKER=1 .venv/bin/python -m pytest -q backend/tests
 ```
 
-The evaluation requires the app to be running. It stores `artifacts/evaluation.json`.
-Use `--mode model` to measure the actual model loop or `--repetitions 3` for repeated
-runs. Offline success measures workflow correctness on known fixtures, **not** AI repair
-accuracy. `backend/requirements.lock` records the environment used for verification;
-`requirements.txt` gives compatible dependency ranges.
+Follow [the API contract](backend/API.md) and [architecture notes](docs/architecture.md) for queue semantics, recovery and security boundaries. This single-owner application is intended for local use. Do not expose the full API to the public internet. Local job history can include code and model output.
 
-## Architecture and next steps
-
-See [architecture](docs/architecture.md) for state transitions, execution boundaries,
-tradeoffs, and a concrete path to a multi-worker service. See [the API contract](backend/API.md)
-for endpoint details. This version deliberately runs a **single API process** with one worker.
-Do not deploy it publicly as-is: authentication, tenancy, quota enforcement, remote execution,
-and distributed worker leases remain future work.
-
-For a resume, describe the implementation and measured results honestly. Start with:
-
-> Built a CI investigation workbench with a persistent job queue, cancellation/recovery,
-> Docker-isolated model tools, and a React dashboard for reviewing test-verified patches.
-
-Add repair accuracy, throughput, and latency only after measuring them on a representative
-dataset. The bundled three-fixture baseline is a development harness, not a production scale benchmark.
-
-The implementation was verified locally with **44 backend tests**, a successful
-TypeScript/Vite production build, and all **3/3** fixture repairs through the live
-HTTP API. The offline evaluation averaged approximately **3.2 seconds** per run on
-the development machine with the default display delay. This is not a throughput
-benchmark. The provider protocol was tested with scripted responses; live paid
-model calls and Docker execution require your credentials/runtime and were not
-performed in the development environment.
-
-MIT licensed.
+[MIT license](LICENSE)
