@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { AlertCircle, ArrowUpRight, CheckCircle2, FolderGit2, GitBranch, Github, Search } from 'lucide-react';
 import { api } from './api';
-import type { Investigation } from './api';
+import type { Health, Investigation } from './api';
 
 type Run = {
   id: number; sha: string; title: string; branch: string; conclusion: string; attempt: number; created: string;
@@ -11,7 +11,8 @@ type Details = {
   warning: string; log: string; files: string[];
 };
 
-export function GitHub({ incoming }: { incoming: Investigation | null }) {
+type Actions = { health: Health | null; onStart: (item: Investigation) => void };
+export function GitHub({ incoming, health, onStart }: Actions & { incoming: Investigation | null }) {
   const [input, setInput] = useState(incoming?.repository || localStorage.getItem('traceci.repo') || '');
   const [repo, setRepo] = useState('');
   const [runs, setRuns] = useState<Run[]>([]);
@@ -73,9 +74,54 @@ export function GitHub({ incoming }: { incoming: Investigation | null }) {
             {inspection.jobs.map(job => <div className="gh-job" key={job.id}><strong>{job.name}</strong><p>{job.steps.join(' / ') || 'Failed job'}</p></div>)}
             {inspection.warning && <p>{inspection.warning}</p>}
             {inspection.log && <details><summary>First failure log · last 12,000 characters</summary><pre className="config-code">{inspection.log}</pre></details>}
-            <p>{inspection.files.length} Python files available at this commit.</p>
+            <Repair key={repo+inspection.run.id} repo={repo} details={inspection} health={health} onStart={onStart}/>
           </div>}
       </section>
     </div>}
   </>;
+}
+
+function Repair({ details, repo, health, onStart }: Actions & { details: Details; repo: string }) {
+  const testFiles = details.files.filter(path => path.split('/').pop()?.startsWith('test'));
+  const modules = details.files.filter(path => !testFiles.includes(path));
+  const [source, setSource] = useState(modules[0] || '');
+  const [tests, setTests] = useState(testFiles[0] || '');
+  const [preview, setPreview] = useState<{code: string; suite: string}>();
+  const [approved, setApproved] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [message, setMessage] = useState('');
+  const allowed = health?.repair_repos.includes(repo.toLowerCase());
+  const payload = { repo, run_id: details.run.id, sha: details.run.sha, source, tests };
+  async function submit() {
+    setWorking(true); setMessage('');
+    try {
+      if (!preview) {
+        setPreview(await api('/github/preview', { method:'POST', body: JSON.stringify(payload) }));
+      } else if (approved) {
+        onStart(await api('/github/repair', { method:'POST', body: JSON.stringify({...payload, consent:true}) }));
+      }
+    } catch (e) { setMessage((e as Error).message); }
+    finally { setWorking(false); }
+  }
+  return <div className="p0-detail repair-files">
+    <h3>Focused Python repair</h3>
+    <p>Choose a self-contained function module and one unittest file. Both run side by side in Docker without installing dependencies.</p>
+    {([['Source module', modules, source, setSource], ['Test suite', testFiles, tests, setTests]] as const)
+      .map(([name, paths, value, update]) => <label key={name}>{name}
+        <select disabled={working} value={value} onChange={e => {
+          update(e.target.value); setPreview(undefined); setApproved(false); setMessage('');
+        }}>{paths.length ? paths.map(path => <option key={path}>{path}</option>) : <option value="">No matching files</option>}</select>
+      </label>)}
+    {preview && <>
+      <details open><summary>Source · {source}</summary><pre className="config-code">{preview.code}</pre></details>
+      <details><summary>Tests · {tests}</summary><pre className="config-code">{preview.suite}</pre></details>
+      {!allowed ? <p>Read only. Set TRACE_REPAIR_REPOS to include this trusted repository and restart to enable repairs.</p> :
+        !health?.model_configured ? <p>Model credentials and a local Docker image are required.</p> :
+          <label className="approval"><input type="checkbox" checked={approved} onChange={e => setApproved(e.target.checked)}/>
+            I trust this commit and approve running these files in Docker and sharing their contents and test output with Anthropic. Charges may apply.</label>}
+    </>}
+    {message && <p role="alert" className="p0-error">{message}</p>}
+    <button className="button primary" disabled={working || !source || !tests || (!!preview && (!approved || !allowed || !health?.model_configured))}
+      onClick={() => void submit()}>{working ? 'Loading…' : preview ? 'Start model repair' : 'Review selected files'}</button>
+  </div>;
 }

@@ -15,6 +15,7 @@ class Scenario:
     new: str
     diagnosis: str
     branch: str
+    original_path: str = ""
 
     @property
     def commit_sha(self):

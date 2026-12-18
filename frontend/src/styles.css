@@ -36,3 +36,5 @@
 @media(min-width:761px){.sidebar{overflow-y:auto}.sidebar-note{padding:10px 0 0}}
 @media(max-width:900px){.repo-grid{grid-template-columns:1fr}.gh-runs{max-height:275px}}
 @media(max-width:760px){.sidebar nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.sidebar .nav-item{font-size:10px}.session-exit{font-size:11px}.local-chip{display:none}}
+.repair-files{border-top:1px solid #e5eae5;padding-top:18px}.repair-files label{font-size:12px;font-weight:600;line-height:1.6}
+.repair-files select{display:block;width:100%;margin-top:4px}.approval{display:flex;align-items:flex-start;gap:9px;background:#f6f9f3;border-radius:8px;padding:12px}

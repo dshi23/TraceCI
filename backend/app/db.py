@@ -38,6 +38,9 @@ class Store:
                     created_at TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL,
                     FOREIGN KEY(investigation_id) REFERENCES investigations(id)
                 );
+                CREATE TABLE IF NOT EXISTS snapshots (
+                    investigation_id TEXT PRIMARY KEY REFERENCES investigations(id), payload TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS deliveries (
                     delivery_id TEXT PRIMARY KEY, received_at TEXT NOT NULL, investigation_id TEXT,
                     outcome TEXT NOT NULL
@@ -63,7 +66,7 @@ class Store:
         result.pop('cancel_requested', None)
         return result
 
-    def create(self, scenario, mode, repository, commit_sha, branch, title, source='manual', status='queued', diagnosis=''):
+    def create(self, scenario, mode, repository, commit_sha, branch, title, source='manual', status='queued', diagnosis='', snapshot=None):
         identifier, timestamp = uuid.uuid4().hex[:12], now()
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -78,7 +81,14 @@ class Store:
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                 (identifier, scenario, mode, status, 'queued' if status == 'queued' else 'blocked', repository, commit_sha,
                  branch, title, timestamp, timestamp, source, diagnosis))
+            if snapshot is not None:
+                db.execute('INSERT INTO snapshots VALUES (?, ?)', (identifier, json.dumps(snapshot)))
         return self.get(identifier)
+
+    def snapshot(self, identifier):
+        with self.connect() as db:
+            row = db.execute('SELECT payload FROM snapshots WHERE investigation_id=?', (identifier,)).fetchone()
+            return json.loads(row[0]) if row else None
 
     def list(self):
         with self.connect() as db:

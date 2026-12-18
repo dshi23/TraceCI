@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 from .auth import install_auth
-from .github import router as github_router
+from .github import router as github_router, snapshot
 from .agent import Worker
 from .config import ROOT, Settings
 from .db import Store, TERMINAL, QueueFull
@@ -25,6 +25,19 @@ class CreateInvestigation(BaseModel):
     model_config = ConfigDict(extra='forbid')
     scenario: Literal['discount','shipping','pagination'] = 'discount'
     mode: Literal['demo','model'] = 'demo'
+
+
+class Selection(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    repo: str
+    run_id: int
+    sha: str
+    source: str
+    tests: str
+
+
+class Approved(Selection):
+    consent: Literal[True]
 
 
 def create_app(settings: Settings | None = None):
@@ -99,7 +112,27 @@ def create_app(settings: Settings | None = None):
         return {'status':'ok','worker_alive':bool(worker.thread and worker.thread.is_alive()),'execution_mode':'trusted-fixtures','model_configured':configured,
                 'model_name':settings.model or None,'docker_available':cached_docker['available'],
                 'docker_reason':cached_docker['reason'],'webhook_configured':bool(settings.webhook_secret),
-                'external_execution_enabled':False}
+                'external_execution_enabled':bool(settings.repair_repos),
+                'repair_repos':settings.repair_repos}
+
+    @app.post('/api/github/preview')
+    def preview(body: Selection, request: Request):
+        return snapshot(request, **body.model_dump())
+
+    @app.post('/api/github/repair', status_code=201)
+    def repair(body: Approved, request: Request):
+        if body.repo.lower() not in settings.repair_repos:
+            raise HTTPException(403, 'Add this trusted public repository to TRACE_REPAIR_REPOS first.')
+        if not model_health():
+            raise HTTPException(409, 'Model credentials and a prepared Docker runner are required.')
+        data = snapshot(request, **body.model_dump(exclude={'consent'}))
+        run = data['run']
+        item = store.create(str(run['id']), 'model', body.repo, run['sha'], run['branch'],
+                            run['title'], source='github', snapshot=data)
+        store.event(item['id'], 'info', 'Approved repository repair',
+                    f"{body.source} and {body.tests} at {run['sha']}. Only these files will be mounted.")
+        worker.wakeup.set()
+        return store.get(item['id'])
 
     @app.get('/api/scenarios')
     def scenarios():
@@ -131,7 +164,7 @@ def create_app(settings: Settings | None = None):
         if item['status'] not in TERMINAL:
             raise HTTPException(409,'Wait for the investigation to finish before retrying.')
         if item['source']!='manual':
-            raise HTTPException(409,'External repository execution is disabled. Start a bundled scenario instead.')
+            raise HTTPException(409,'Open the GitHub tab and approve the selected files again.')
         return enqueue(item['scenario'],item['mode'])
 
     @app.get('/api/investigations/{identifier}/patch')

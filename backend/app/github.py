@@ -160,3 +160,29 @@ def runs(request: Request, repo: str):
 def inspect(request: Request, repo: str, run_id: int):
     with repository(request, repo) as github:
         return github.inspect(run_id)
+
+
+def snapshot(request, repo, run_id, sha, source, tests):
+    """At most two regular blobs from the selected run. Never use paths from a checkout."""
+    from .source_policy import validate_source
+    if not SHA.fullmatch(sha) or not all(PY_FILE.fullmatch(p) for p in (source, tests)):
+        raise HTTPException(422, 'Select two Python files at a full commit SHA.')
+    filename = source.split('/')[-1]
+    if (filename.startswith('test') or filename.startswith('__') or filename.endswith('_test.py')
+            or not tests.split('/')[-1].startswith('test') or source == tests):
+        raise HTTPException(422, 'Choose a regular module and a separate test*.py file.')
+    with repository(request, repo) as github:
+        run = github.run(run_id)
+        if run['sha'] != sha:
+            raise HTTPException(409, 'Workflow changed. Reload the run before continuing.')
+        tree = github.files(sha)
+        if not all(path in tree for path in (source, tests)):
+            raise HTTPException(422, 'Both files must be small regular files in the selected tree.')
+        code, suite = github.blob(tree[source]), github.blob(tree[tests])
+    try:
+        validate_source(code)
+    except (ValueError, RecursionError) as exc:
+        raise HTTPException(422, 'Choose a self-contained Python function module. ' + str(exc)) from exc
+    if 'unittest' not in suite:
+        raise HTTPException(422, 'The selected suite must use Python unittest.')
+    return dict(run=run, path=source, test_path=tests, code=code, suite=suite)

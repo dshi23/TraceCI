@@ -16,6 +16,7 @@ class Settings:
     job_timeout: float = 180.0
     max_tool_calls: int = 24
 
+    repair_repos: tuple[str, ...] = ()
     client_id: str = ''
     client_secret: str = ''
     owner_id: str = ''
@@ -25,6 +26,7 @@ class Settings:
     def from_env(cls):
         return cls(
             data_dir=Path(os.environ.get('CI_DATA_DIR', str(ROOT / 'data'))).resolve(),
+            repair_repos=tuple(name.strip().lower() for name in os.getenv('TRACE_REPAIR_REPOS', '').split(',') if name.strip()),
             client_id=os.getenv('GITHUB_CLIENT_ID', '').strip(),
             client_secret=os.getenv('GITHUB_CLIENT_SECRET', '').strip(),
             owner_id=os.getenv('GITHUB_OWNER_ID', '').strip(),

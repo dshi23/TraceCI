@@ -65,3 +65,50 @@ def test_log_credential_boundary():
     repo = Repository(REPO, 'example', httpx.MockTransport(fake_github))
     assert 'Assertion' in repo.log(33)
     repo.client.close()
+
+PICK = dict(repo=REPO, run_id=73, sha=SHA, source='lib/calc.py', tests='tests/test_calc.py')
+
+
+def test_preview_pins_files_and_requires_consent(client):
+    result = client.post('/api/github/preview', json=PICK)
+    assert 'return a - b' in result.json()['code']
+    for selection, status in [({'sha':'0'*40}, 409), ({'source':'alias.py'},422),
+                              ({'source':'../unsafe.py'},422), ({'source':'tests/test_calc.py'},422)]:
+        assert client.post('/api/github/preview',json={**PICK, **selection}).status_code == status
+    assert client.post('/api/github/repair', json=PICK).status_code == 422
+    assert client.post('/api/github/repair', json=dict(PICK, consent=True)).status_code == 403
+
+
+def test_approved_repair_roundtrip(tmp_path, monkeypatch):
+    from backend.app import main, agent
+    from backend.tests.test_api import wait_for
+    import os
+    real_docker = os.environ.get('TRACE_TEST_DOCKER') == '1'
+    if not real_docker:
+        monkeypatch.setattr(main, 'docker_available', lambda _: (True, 'ready'))
+        monkeypatch.setattr(agent, 'docker_available', lambda _: (True, 'ready'))
+
+        def fake_test(directory, **kwargs):
+            assert kwargs['docker_image'] == 'python:3.12-slim'
+            if 'a - b' in (directory/'calc.py').read_text():
+                return 1, 'Ran 1 test in 0.001s\nFAILED (failures=1)\n'
+            return 0, 'Ran 1 test in 0.001s\n\nOK\n'
+        monkeypatch.setattr(agent, 'run_tests', fake_test)
+
+    def scripted_model(self, scenario, directory, identifier, before, check, test):
+        assert 'FAILED' in before
+        self.model_tool('replace_text', {'old':'a - b', 'new':'a + b'}, scenario, directory, test)
+        return 'Use addition', 1
+
+    monkeypatch.setattr(agent.Worker, 'model_investigation', scripted_model)
+    settings = Settings(data_dir=tmp_path, model='fake', api_key='fake', step_delay=0, repair_repos=(REPO,))
+    app = create_app(settings)
+    app.state.github_transport = httpx.MockTransport(fake_github)
+    with TestClient(app) as client:
+        result = client.post('/api/github/repair', json=dict(PICK, consent=True))
+        assert result.status_code == 201, result.text
+        item = wait_for(client, result.json()['id'], {'failed', 'succeeded'},timeout=30)
+        assert item['status'] == 'succeeded',item['diagnosis']
+        assert '--- a/lib/calc.py' in item['patch']
+        assert 'FAILED' in item['tests_before'] and 'OK' in item['tests_after']
+        assert client.post('/api/investigations/'+item['id']+'/retry').status_code == 409
